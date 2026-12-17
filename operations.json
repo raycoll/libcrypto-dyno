@@ -1,0 +1,553 @@
+{
+  "workloads": [
+    {
+      "id": "sign",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "ECDSA_sign"
+      ],
+      "boundary": "ECDSA_sign uses a loaded private key and a prepared 48-byte digest. Timing includes a fresh nonce and DER encoding. Hashing is outside timing.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "verify",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "ECDSA_verify"
+      ],
+      "boundary": "Loaded public-only key and valid DER signature over the same digest. The DER signature is a fixed fixture.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "evp_sign",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_PKEY_sign"
+      ],
+      "boundary": "EVP_PKEY_sign uses a prepared 48-byte digest and a ready SHA-384 context. Reset output capacity for each DER signature. Hashing is outside timing.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "evp_verify",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_PKEY_verify"
+      ],
+      "boundary": "Ready SHA-384 public verify context and fixed valid DER fixture.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "do_sign",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "ECDSA_do_sign",
+        "ECDSA_SIG_free"
+      ],
+      "boundary": "Prehashed signature object including allocation and release. No DER serialization.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "do_verify",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "ECDSA_do_verify"
+      ],
+      "boundary": "Predecoded ECDSA_SIG, public-only key and 48-byte digest. The decoded signature comes from a fixed fixture.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "digest_sign",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_DigestSign"
+      ],
+      "boundary": "Fresh initialized SHA-384 context per operation. Hash the actual 128-byte message and sign. Context preparation outside timing.",
+      "fixtures": "messages"
+    },
+    {
+      "id": "digest_verify",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_DigestVerify"
+      ],
+      "boundary": "Same actual message and a precomputed valid signature. Fresh initialized public verify context outside timing. Each worker independently prepares its randomized signature before timing.",
+      "fixtures": "messages"
+    },
+    {
+      "id": "keygen",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_new_by_curve_name",
+        "EC_KEY_generate_key",
+        "EC_KEY_free"
+      ],
+      "boundary": "Preserve the original allocate, generate and free scope.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "generate_only",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_generate_key"
+      ],
+      "boundary": "Fresh empty P-384 key per operation. Allocate the batch before timing and free afterwards. No repeated overwrite of an existing key.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "evp_keygen",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_PKEY_keygen",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "Ready P-384 keygen context, null output on entry. Include new key allocation and release.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "ecdh",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "ECDH_compute_key"
+      ],
+      "boundary": "Loaded private key, predecoded peer, null KDF and exact 48-byte raw secret.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "evp_derive",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EVP_PKEY_derive"
+      ],
+      "boundary": "Prepared context and validated peer set before timing. Reset capacity and require the same 48-byte raw secret.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "mul_base",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_mul"
+      ],
+      "boundary": "kG only. Preserve the existing group and scalar lookups and prepared output.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "mul_peer",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_mul"
+      ],
+      "boundary": "Multiply a predecoded point by a scalar (kP) using a prepared output.",
+      "fixtures": "shared"
+    },
+    {
+      "id": "mul_both",
+      "tier": "core",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_mul"
+      ],
+      "boundary": "nG + mP with two independent nonzero scalars and a known result. Verify the result outside timing. Trace ECDSA verification independently.",
+      "fixtures": "combined"
+    },
+    {
+      "id": "stream_sign",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_DigestSignInit",
+        "EVP_DigestSignUpdate",
+        "EVP_DigestSignFinal"
+      ],
+      "boundary": "Fresh context. Include init, 4 x 32-byte updates and final using the same message as the one-shot workload.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "stream_verify",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_DigestVerifyInit",
+        "EVP_DigestVerifyUpdate",
+        "EVP_DigestVerifyFinal"
+      ],
+      "boundary": "Fresh context. Include init, 4 x 32-byte updates and final using the same message as the one-shot workload. Each worker independently prepares its randomized signature before timing.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "key_check_public",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_check_key"
+      ],
+      "boundary": "Public-only EC key. Validate independently of decoding.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "key_check_pair",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_check_key"
+      ],
+      "boundary": "Validate the complete key pair including consistency checks.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "derive_from_secret",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_derive_from_secret",
+        "EC_KEY_free"
+      ],
+      "boundary": "Derive from a separate, public test vector and release. Check deterministic semantics across revisions.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "decode_uncompressed",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_oct2point"
+      ],
+      "boundary": "Decode 97-byte uncompressed SEC1 point into an allocated destination.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "encode_uncompressed",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_point2oct"
+      ],
+      "boundary": "Write uncompressed SEC1 point to a ready 97-byte buffer.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "decode_compressed",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_oct2point"
+      ],
+      "boundary": "Decode 49-byte compressed SEC1 point into an allocated destination.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "encode_compressed",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_point2oct"
+      ],
+      "boundary": "Write compressed SEC1 point to a ready 49-byte buffer.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "point_add",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_add"
+      ],
+      "boundary": "Prepared inputs and outputs. Time P + Q with independent inputs.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "point_dbl",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_dbl"
+      ],
+      "boundary": "Prepared inputs and outputs. Time 2P.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "point_is_on_curve",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_is_on_curve"
+      ],
+      "boundary": "Prepared inputs and outputs. Time check a valid non-infinity point.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "point_get_affine_coordinates_GFp",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_POINT_get_affine_coordinates_GFp"
+      ],
+      "boundary": "Extract x and y from a precomputed doubling result. The library determines its internal representation.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "hash_to_curve",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_hash_to_curve_p384_xmd_sha384_sswu"
+      ],
+      "boundary": "P384_XMD:SHA-384_SSWU_RO_ with published RFC 9380 vectors, exact message and DST.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "parse_public",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_parse_public_key",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "Parse a complete DER SPKI fixture and release the result. Require full consumption.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "marshal_public",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_marshal_public_key"
+      ],
+      "boundary": "Emit DER SPKI to a fresh prepared builder. Check output and round trip outside timing.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "parse_private",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_parse_private_key",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "Parse a complete DER PKCS#8 fixture and release the result. Require full consumption.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "marshal_private",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EVP_marshal_private_key"
+      ],
+      "boundary": "Emit DER PKCS#8 to a fresh prepared builder. Check output and round trip outside timing.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "ecdh_lifecycle",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_new_by_curve_name",
+        "EC_KEY_generate_key",
+        "ECDH_compute_key",
+        "EC_KEY_free"
+      ],
+      "boundary": "Generate a fresh key and derive with a decoded peer. Separate compound workload. Align with external tools only after verifying their exact source.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "ecdh_ephemeral",
+      "tier": "extended",
+      "scope": "both",
+      "calls": [
+        "BN_rand_range_ex",
+        "EC_POINT_mul",
+        "EC_POINT_point2cbb",
+        "EC_POINT_oct2point",
+        "EC_POINT_get_affine_coordinates_GFp",
+        "BN_bn2bin_padded"
+      ],
+      "boundary": "Allocate, generate a random scalar, compute kG, serialize and parse the point, compute kP, extract affine x and pad the result.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "keygen_fips",
+      "tier": "specialized",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_generate_key_fips"
+      ],
+      "boundary": "Generate with the named self-check API. Record build mode independently. No validation claim.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "check_fips",
+      "tier": "specialized",
+      "scope": "both",
+      "calls": [
+        "EC_KEY_check_fips"
+      ],
+      "boundary": "Check an already generated key pair. Record build mode independently. No validation claim.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "ecdh_fips",
+      "tier": "specialized",
+      "scope": "both",
+      "calls": [
+        "ECDH_compute_key_fips"
+      ],
+      "boundary": "Request a 48-byte SHA-384-hashed result. Keep separate from raw ECDH. Record build mode independently. No validation claim.",
+      "fixtures": "extended"
+    },
+    {
+      "id": "aws_keycheck",
+      "tier": "provider",
+      "scope": "aws-lc",
+      "calls": [
+        "EVP_PKEY_check"
+      ],
+      "boundary": "Prepared complete EC key-pair context.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "aws_pubcheck",
+      "tier": "provider",
+      "scope": "aws-lc",
+      "calls": [
+        "EVP_PKEY_public_check"
+      ],
+      "boundary": "Prepared public-only EC context.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "aws_paramcheck",
+      "tier": "provider",
+      "scope": "aws-lc",
+      "calls": [
+        "EVP_PKEY_param_check"
+      ],
+      "boundary": "Probe EC support first. Report unsupported if unavailable.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_gen",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_PKEY_generate_from_alg",
+        "EVP_pkey_ec_p384",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "P-384 algorithm descriptor. Allocate and release the key.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_p1363_sign",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "ECDSA_sign_p1363"
+      ],
+      "boundary": "Fixed-width signature format. Keep separate from DER.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_p1363_verify",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "ECDSA_verify_p1363"
+      ],
+      "boundary": "Fixed-width signature format. Keep separate from DER.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_encode",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EC_encode_to_curve_p384_xmd_sha384_sswu"
+      ],
+      "boundary": "RFC 9380 nonuniform suite. Separate from hash-to-curve.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_dhkem_encap",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_KEM_encap",
+        "EVP_kem_dhkem_p384_hkdf_sha384"
+      ],
+      "boundary": "P-384 DHKEM with HKDF-SHA384, validated peer and independent vectors.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_dhkem_decap",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_KEM_decap",
+        "EVP_kem_dhkem_p384_hkdf_sha384"
+      ],
+      "boundary": "P-384 DHKEM with HKDF-SHA384, validated peer and independent vectors.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_hpke_sender",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_HPKE_CTX_setup_sender",
+        "EVP_hpke_p384_hkdf_sha384"
+      ],
+      "boundary": "P-384 HPKE setup with fixed algorithms and context input. Exclude application data.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_hpke_recipient",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_HPKE_CTX_setup_recipient",
+        "EVP_hpke_p384_hkdf_sha384"
+      ],
+      "boundary": "P-384 HPKE setup with fixed algorithms and context input. Exclude application data.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_from_public",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_PKEY_from_subject_public_key_info",
+        "EVP_pkey_ec_p384",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "Decode public key with an explicit P-384 algorithm allowlist and free.",
+      "fixtures": "provider_specific"
+    },
+    {
+      "id": "b_from_private",
+      "tier": "provider",
+      "scope": "boringssl",
+      "calls": [
+        "EVP_PKEY_from_private_key_info",
+        "EVP_pkey_ec_p384",
+        "EVP_PKEY_free"
+      ],
+      "boundary": "Decode private key with an explicit P-384 algorithm allowlist and free.",
+      "fixtures": "provider_specific"
+    }
+  ]
+}

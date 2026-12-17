@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "P-384 dyno v2 result",
+  "type": "object",
+  "properties": {
+    "registration": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "smoke": {
+          "type": "boolean"
+        },
+        "registered": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host": {
+          "type": "object"
+        },
+        "builds": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/build"
+            },
+            "right": {
+              "$ref": "#/$defs/build"
+            }
+          },
+          "required": [
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        "registry_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fixture_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "version",
+        "smoke",
+        "registered",
+        "host",
+        "builds",
+        "registry_sha256",
+        "fixture_sha256"
+      ],
+      "additionalProperties": true
+    },
+    "manifest": {
+      "type": "object",
+      "properties": {
+        "batches": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "finished": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "object",
+          "properties": {
+            "raw.csv": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "host.jsonl": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "registration.json": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "raw.csv",
+            "host.jsonl",
+            "registration.json"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "batches",
+        "finished",
+        "sha256"
+      ],
+      "additionalProperties": true
+    },
+    "estimator": {"enum": ["paired-v3", "legacy-v2"]},
+    "timer": {
+      "enum": [
+        "cpu",
+        "wall"
+      ]
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/row"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "registration",
+    "manifest",
+    "timer",
+    "results"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "row": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verdict": {
+          "enum": [
+            "Smoke only",
+            "Control failed",
+            "Within 5%",
+            "Left lead",
+            "Right lead",
+            "Inconclusive"
+          ]
+        },
+        "intervals": {
+          "type": "object",
+          "properties": {
+            "cross": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "left_self": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "right_self": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "cross",
+            "left_self",
+            "right_self"
+          ],
+          "additionalProperties": false
+        },
+        "us": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "ops_per_sec": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reduction_pct": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "operation",
+        "api",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "Smoke only"
+          }
+        }
+      },
+      "then": {
+        "maxProperties": 3
+      },
+      "else": {
+        "required": [
+          "intervals",
+          "us",
+          "ops_per_sec",
+          "reduction_pct"
+        ]
+      }
+    },
+    "build": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "enum": [
+            "aws-lc",
+            "libressl",
+            "openssl",
+            "boringssl"
+          ]
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "archive": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "worker_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "preflight": {
+          "const": "15 fixtures passed"
+        }
+      },
+      "required": [
+        "repo",
+        "archive",
+        "worker_sha256",
+        "preflight"
+      ],
+      "additionalProperties": true,
+      "oneOf": [
+        {
+          "required": [
+            "commit"
+          ],
+          "not": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "const": "supplied"
+              }
+            }
+          }
+        },
+        {
+          "required": [
+            "origin",
+            "profile",
+            "headers_sha256"
+          ],
+          "not": {
+            "required": [
+              "commit"
+            ]
+          },
+          "properties": {
+            "origin": {
+              "const": "supplied"
+            },
+            "profile": {
+              "const": "unknown"
+            },
+            "headers_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

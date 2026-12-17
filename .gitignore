@@ -1,0 +1,4 @@
+__pycache__/
+*.local.json
+/runs/
+/examples/candidate.patch

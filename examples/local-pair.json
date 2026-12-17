@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "name": "local-pair",
+  "profile": "default",
+  "sources": {
+    "aws": {"repo": "aws-lc", "path": "../../aws-lc", "ref": "HEAD"},
+    "boring": {"repo": "boringssl", "path": "../../boringssl", "ref": "HEAD"}
+  },
+  "left": {"source": "aws", "bignum": {"mode": "vendored"}},
+  "right": {"source": "boring"}
+}

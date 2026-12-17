@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "P-384 dyno combined replay",
+  "type": "object",
+  "properties": {
+    "cpu": {"$ref": "result.json", "properties": {"timer": {"const": "cpu"}}},
+    "wall": {"$ref": "result.json", "properties": {"timer": {"const": "wall"}}},
+    "joint": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "enum": ["left", "right", "within 5%", "control failure", "clock disagreement", "uncertain", "excluded", "smoke only"]
+      }
+    },
+    "peak_load": {"type": ["number", "null"], "minimum": 0},
+    "exclusion": {"enum": ["", "high load", "concurrent work", "thermal constraint"]}
+  },
+  "required": ["cpu", "wall", "joint", "peak_load", "exclusion"],
+  "additionalProperties": false
+}

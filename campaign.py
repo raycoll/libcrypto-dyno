@@ -1,0 +1,103 @@
+"""Collect v2 paired batches from prebuilt, isolated workers."""
+import csv
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import time
+import sys
+import progress
+
+from local_io import ROOT, FIXTURE, digest
+from measurement import schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
+from suites import workload_cycles, REGISTRY_SHA256
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def collect(output, paths, records, smoke=False, suite="core", *,
+            study_host=None, requested=None, wait_idle=None):
+    if study_host is not None and platform.system() != "Linux":
+        raise ValueError("Host labels require Linux")
+    if output.exists():
+        raise FileExistsError(output)
+    host = dict(os=platform.system(), kernel=platform.release(), arch=platform.machine(),
+                logical=os.cpu_count(), placement="OS-selected")
+    if host["os"] == "Darwin":
+        for name in ("hw.model", "hw.memsize", "hw.physicalcpu", "machdep.cpu.brand_string",
+                     "hw.perflevel0.name", "hw.perflevel0.physicalcpu", "hw.perflevel1.name",
+                     "hw.perflevel1.physicalcpu"):
+            host[name] = subprocess.run(["sysctl", "-n", name], capture_output=True,
+                                        text=True).stdout.strip() or "unknown"
+        host["version"] = command("sw_vers")
+    else:
+        from hostinfo import linux
+        host.update(linux(host["arch"], study_host))
+    cycles = workload_cycles(suite, records, smoke, requested)
+    rounds, seed = (2 if smoke else ROUNDS), SEED
+    reg = dict(version=2, registered=timestamp(), host=host, builds=records, primary="sign" if suite=="core" else None, suite=suite,
+               smoke=smoke, rounds=rounds, cycles=cycles, seed=seed, controls=CONTROL,
+               margin=MARGIN, bootstrap=DRAWS, block=2, fixture_sha256=digest(FIXTURE),
+               collector_sha256=digest(__file__), registry_sha256=REGISTRY_SHA256,
+               source={f:digest(ROOT/"native"/f) for f in ("operations.c","bench.rs","extended.inc")})
+    if requested is not None:
+        reg["requested"] = requested
+    for side, path in paths.items():
+        records[side]["worker_sha256"] = digest(path)
+        records[side]["preflight"] = command(path, FIXTURE, "check")
+        if records[side]["preflight"] != "15 fixtures passed":
+            raise ValueError("preflight failed")
+    runs = list(schedule(cycles, rounds, seed))
+    raw = output/"raw.csv"
+    lockpath = Path(os.getenv("P384_DYNO_MEASUREMENT_LOCK", Path.home()/".p384-dyno-measurement.lock"))
+    with lockpath.open("a") as lock:
+        if not smoke and wait_idle is not None:
+            from readiness import acquire
+            reg["start_load"] = acquire(lock, host, wait_idle)
+            reg["registered"] = timestamp()
+            if any(digest(p) != records[k]["worker_sha256"] for k,p in paths.items()):
+                raise ValueError("Worker changed while waiting")
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        output.mkdir(exist_ok=False)
+        registration = output/"registration.json"
+        registration.write_text(json.dumps(reg, indent=2))
+        saved = digest(registration)
+        with raw.open("x") as fp, (output/"host.jsonl").open("x") as telemetry:
+            writer = csv.writer(fp)
+            writer.writerow(COLUMNS)
+            last = 0
+            for row in runs:
+                index, op, _, _, _, side, n, offset = row
+                if index != last:
+                    last = index
+                    progress.emit("round", index=index, total=rounds)
+                    print("round", index, timestamp(), file=sys.stderr, flush=True)
+                    sample = dict(round=index, utc=timestamp(), load=os.getloadavg())
+                    if host["os"] == "Darwin":
+                        sample["thermal"] = command("pmset", "-g", "therm")
+                        if wait_idle is not None:
+                            from readiness import thermal_limit
+                            sample["throttled"] = bool(thermal_limit(sample["thermal"]))
+                    print(json.dumps(sample), file=telemetry, flush=True)
+                start = time.monotonic_ns()
+                values = list(map(int, command(paths[side], FIXTURE, op, str(n), str(offset)).split(",")))
+                if len(values) != 3 or values[0] != n * 15 or min(values) <= 0:
+                    raise ValueError("invalid batch")
+                writer.writerow([*row, *values, start])
+                fp.flush()
+        if digest(registration) != saved or any(
+                digest(p) != records[k]["worker_sha256"] for k,p in paths.items()):
+            raise ValueError("worker or registration changed during measurement")
+        (output/"manifest.json").write_text(json.dumps(dict(
+            finished=timestamp(), batches=len(runs), sha256={f:digest(output/f) for f in
+            ("registration.json", "raw.csv", "host.jsonl")}), indent=2))

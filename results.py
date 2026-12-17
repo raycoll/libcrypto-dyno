@@ -1,0 +1,124 @@
+"""Browse local capture folders without treating an export as another trial."""
+import json
+import os
+from pathlib import Path
+import shlex
+
+from suites import matches, display_name
+from hostinfo import display
+from report import combined, dependency, identify, timing_change
+from suites import in_suite, OPERATIONS
+
+
+class QueryError(ValueError):
+    """The requested filters or report options cannot select a result."""
+
+
+def folders(root):
+    if not root.is_dir():
+        raise FileNotFoundError(f"No directory {root}. Use --from DIR or run compare first.")
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        if "registration.json" in names:
+            if "manifest.json" not in names:
+                raise ValueError(f"Incomplete capture in {folder}. Choose a finished directory with --from.")
+            yield Path(folder)
+        elif "build.json" in names and "left-worker" in names:
+            dirs[:] = []
+
+
+def identity(build):
+    fields = ("repo", "origin", "commit", "effective_tree", "input_patch_sha256", "profile",
+              "worker_sha256", "archive", "headers_sha256")
+    return tuple(build.get(k) for k in fields) + (dependency(build),)
+
+
+def discover(root, api, suite, *, estimates=False, allow_empty=False):
+    selected = {k for k,v in OPERATIONS.items() if in_suite(v, suite) and matches(k, api)}
+    if not selected:
+        scope = f" in suite {suite}" if suite else ""
+        raise QueryError(f"Unknown workload {api!r}{scope}. Run ./dyno explain to list names.")
+    sessions = {}
+    verified = False
+    for folder in folders(root):
+        try:
+            # Validate the complete schedule even when skipping unrelated estimates.
+            data = combined(folder, operations=selected if api or estimates else set())
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise ValueError(f"Cannot verify {folder}: {exc}") from exc
+        cpu = data["cpu"]
+        reg = cpu["registration"]
+        keys = sorted(selected.intersection(reg["cycles"]))
+        verified = True
+        if not keys:
+            continue
+        raw = cpu["manifest"]["sha256"]["raw.csv"]
+        record = dict(estimator=cpu["estimator"], paths=[str(folder)], raw_sha256=raw, registered=reg["registered"],
+                      host=reg["host"], suite=reg.get("suite","core"), smoke=reg["smoke"],
+                      builds=reg["builds"], operations=keys, exclusion=data["exclusion"],
+                      peak_load=data["peak_load"], joint=data["joint"], cpu=cpu["results"], wall=data["wall"]["results"])
+        previous = sessions.get(raw)
+        if previous is None:
+            sessions[raw] = record
+            continue
+        fields = ("registered", "suite", "smoke", "operations", "exclusion", "joint")
+        if (any(previous[k] != record[k] for k in fields) or
+                any(identity(previous["builds"][k]) != identity(reg["builds"][k])
+                    for k in ("left","right"))):
+            raise ValueError(f"Conflicting copies of {raw}. Inspect {folder} separately.")
+        previous["paths"].append(str(folder))
+    if not sessions and not (allow_empty and verified):
+        raise QueryError(f"No matching captures in {root}. Check the filters or choose another --from DIR.")
+    return sorted(sessions.values(), key=lambda s: (s["registered"], s["raw_sha256"]))
+
+
+def render(args):
+    root = args.folder or Path("runs")
+    if args.allow_empty and not args.json:
+        raise ValueError("--allow-empty requires --json")
+    sessions = discover(root, args.api, args.suite, estimates=bool(args.html),
+                        allow_empty=args.allow_empty)
+    if args.html:
+        from result_paper import render_paper
+        paper = render_paper(sessions)
+        with args.html.open("x", encoding="utf-8") as f:
+            f.write(paper)
+        return f"Saved {args.html}"
+    if args.json:
+        return json.dumps({"sessions":sessions}, indent=2)
+    lines = [] if len(sessions) == 1 else [f"P-384 | {len(sessions)} distinct captures in {root} | read each separately"]
+    if args.api and any(not s["smoke"] for s in sessions):
+        lines.append("Decisions require CPU and wall time.")
+    for session in sessions:
+        host = session["host"]
+        path = session["paths"][0]
+        title = "execution check only" if session["smoke"] else "measured"
+        if session["exclusion"]:
+            title = "EXCLUDED | " + session["exclusion"]
+        if lines:
+            lines.append("")
+        lines += [f"{path} | {session['suite']} | {title} | {session['registered']}",
+                  f"  {display(host)} | {host['arch']} | {host['os']} | raw.csv SHA-256 prefix {session['raw_sha256'][:12]}"]
+        for side in ("left", "right"):
+            build = session["builds"][side]
+            lines.append(f"  {side:5}  {identify(build)} | {build.get('profile','unknown')}")
+        for a,b in zip(session["cpu"],session["wall"],strict=True):
+            name = display_name(a["operation"])
+            status = session["joint"][a["operation"]]
+            if session["smoke"]:
+                lines.append(f"  {name}")
+                continue
+            def ci(row):
+                lo,mid,hi = row["intervals"]["cross"]
+                return f"{mid:.3f} [{lo:.3f},{hi:.3f}]"
+            decision = timing_change(status, a["intervals"]["cross"][1])
+            lines.extend([f"  {name}   {decision}",
+                          f"    CPU left {a['us'][0]:.3f}  right {a['us'][1]:.3f} us/call",
+                          f"    CPU paired left/right (95%)   {ci(a)}",
+                          f"    Wall left {b['us'][0]:.3f}  right {b['us'][1]:.3f} us/call",
+                          f"    Wall paired left/right (95%)  {ci(b)}"])
+        if len(session["paths"]) > 1:
+            lines.append("  Also saved in " + ", ".join(session["paths"][1:]))
+        command = ["explain",args.api] if args.api else ["replay","--timer","both"]
+        lines.append("  " + shlex.join(["./dyno",*command,"--from",path]))
+    return "\n".join(lines)

@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+import progress
+
+utilities = {
+    "host": ("hostinfo.py", "show hardware and operating system"),
+    "vectors": ("vectors.py", "generate deterministic P-384 benchmark inputs"),
+}
+
+
+class Version(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        try:
+            version = Path(__file__).resolve().with_name("VERSION").read_text().strip()
+        except OSError as exc:
+            parser.error(f"Cannot read VERSION: {exc}")
+        print("p384-dyno " + version)
+        parser.exit()
+
+
+def parse(argv):
+    import compare
+    import reporting
+    from suites import timing_options
+
+    if argv in (["--help"], ["-h"]):
+        print(f"""P-384 Dyno | Time libcrypto calls across builds and revisions
+
+  ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --preview
+  {compare.SIGN_EXAMPLE}
+
+Preview checks inputs without building. The second command times signing.
+
+  compare    Check builds or time selected calls
+  explain    Show what a call includes
+  run        Time one build or reuse a saved pair
+  results    Browse saved comparisons
+  report     Create a report or evidence bundle
+  replay     Recompute a decision from samples
+  doctor     Check local build tools
+  cache      Inspect or trim verified builds
+
+Use ./dyno compare --help for inputs or ./dyno --help-all for all commands.
+See docs/cli.md for examples.""")
+        sys.exit(0)
+    if argv == ["--help-all"]:
+        argv = ["--help"]
+
+    def path_argument(value):
+        if not value:
+            raise argparse.ArgumentTypeError("empty path. Use . for the current directory.")
+        return Path(value)
+
+    class Parser(argparse.ArgumentParser):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.register("type", Path, path_argument)
+
+        def error(self, message):
+            if "--json" in argv:
+                self.exit(2, json.dumps(dict(operation=argv[0], category="invalid_input",
+                                             error=message))+"\n")
+            super().error(message)
+
+    cli = Parser(
+        prog="./dyno",
+        description="""P-384 operation timings | local builds, revisions and archives
+Preview a local checkout
+  ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --preview
+  ./dyno explain --suite core
+
+Inspect saved runs
+  ./dyno results EVP_PKEY_sign
+  ./dyno explain EVP_PKEY_sign --from runs/measured
+  ./dyno replay --from runs/measured --timer both
+Use ./dyno compare --help for static archives, checkouts and bignum overrides.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    cli.add_argument("--version", action=Version, nargs=0, help="show the reader version and exit")
+    sub = cli.add_subparsers(required=True, title="Commands", metavar="COMMAND")
+    compare.arguments(sub)
+    reporting.arguments(sub)
+    p = sub.add_parser("explain", help="list workloads or explain a timed public API",
+        description="List P-384 workloads or inspect an API and its recorded evidence.",
+        epilog="Example: ./dyno explain EVP_PKEY_sign --from runs/measured")
+    p.set_defaults(action="explain")
+    p.add_argument("api", nargs="?", help="operation ID or exact public C name, for example EC_POINT_mul")
+    p.add_argument("--from", dest="folder", type=Path, help="offline capture or exported share")
+    p.add_argument("--suite", choices=["libcrypto", "review", "core", "extended", "specialized", "provider"],
+                   help="filter the catalog. A listed call may be absent from the selected capture")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("results", help="browse saved comparisons by C name or workload ID",
+        description="List saved sessions. Add a C name or workload ID to inspect results. Execution checks have no timings.")
+    p.set_defaults(action="results")
+    p.add_argument("api", nargs="?", help="workload ID or public C name")
+    p.add_argument("--from", dest="folder", type=Path, help="search folder (default: ./runs)")
+    p.add_argument("--suite", choices=["libcrypto", "review", "core", "extended", "specialized", "provider"],
+                   help="filter the workload catalog before matching captures")
+    output = p.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    p.add_argument("--allow-empty", action="store_true",
+                   help="with --json, allow no matches after verifying at least one capture")
+    output.add_argument("--html", type=Path, metavar="FILE", help="write an HTML report with CPU and wall times and controls")
+    for name, (_, description) in utilities.items():
+        sub.add_parser(name, help=description)
+    p = sub.add_parser("check", help="check both native archives with independent public vectors",
+                       description="Run interoperability checks on a trusted worker build and write a JSON receipt.")
+    p.set_defaults(action="check")
+    p.add_argument("--build",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    for op in ("plan", "stage"):
+        p = sub.add_parser(op, help={"plan":"lock source revisions", "stage":"materialize a source lock"}[op])
+        p.set_defaults(action=op)
+        p.description = ("Resolve the spec to a new lock file. Remote sources may require network access."
+                         if op == "plan" else "Copy locked sources into a new build directory.")
+        p.add_argument("--offline", action="store_true", help="only local Git inputs")
+        p.add_argument("--lock", required=True, type=Path)
+        p.add_argument("--spec" if op == "plan" else "--output", required=True, type=Path)
+    p = sub.add_parser("replay", help="read a capture or share directory offline",
+        description="Recompute results from a verified capture. Use --timer both --json for joint decisions and exclusions.")
+    p.set_defaults(action="replay")
+    from measurement import ESTIMATOR, LEGACY
+    p.add_argument("--estimator", choices=(ESTIMATOR, LEGACY), default=ESTIMATOR,
+                   help="paired-v3 (default) resamples the same rounds across arms. legacy-v2 reproduces older results")
+    p.add_argument("--from", dest="folder", type=Path, required=True)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--timer", choices=["cpu", "wall", "both"],
+                   help="text defaults to both clocks. --json alone gives CPU diagnostics. Use --timer both for decisions")
+    p = sub.add_parser("doctor", help="check source build prerequisites",
+                       description="Check local tools for source builds. Offline replay needs only Python 3.11+.")
+    p.set_defaults(action="doctor")
+    p.add_argument("--json", action="store_true")
+    for op in ["build", "run"]:
+        p = sub.add_parser(op, help={"build":"compile workers from a lock", "run":"time one build or reuse a saved pair"}[op])
+        p.set_defaults(action=op)
+        p.add_argument("--offline", action="store_true", help="use local sources")
+        if op == "run":
+            p.usage = ("%(prog)s PATH [options]\n"
+                       "       %(prog)s --pair DIR --output DIR [options]\n"
+                       "       %(prog)s --lock FILE --output DIR [--build-dir DIR] [options]")
+            p.description = ("PATH times a build against itself by default. With --pair or --lock, "
+                             "the default is a smoke check. Add --api NAME for quick timing.")
+            inputs = p.add_mutually_exclusive_group()
+            inputs.add_argument("source", nargs="?", metavar="PATH",
+                                help="measure one local checkout or archive against itself")
+            p.add_argument("--preview", action="store_true", help="resolve PATH without building")
+            p.add_argument("--include", type=Path, help="headers for a single archive")
+            inputs.add_argument("--lock", type=Path, help="build from a source lock or reuse workers with --build-dir")
+            inputs.add_argument("--pair", type=Path, metavar="DIR",
+                                help="reuse a trusted comparison directory offline")
+        else:
+            p.description = "Build both workers from a source lock in a new directory."
+            p.add_argument("--lock", type=Path, required=True)
+        p.add_argument("--output", type=Path, required=op == "build", help="new output directory")
+        p.add_argument("--jobs", type=int, default=8, help="parallel build jobs per library (default 8)")
+        if op == "run":
+            p.add_argument("--json", action="store_true",
+                           help="write JSON to stdout. --lock alone checks execution only. "
+                                "For timed --lock runs with --suite, replay with --timer both for decisions")
+            timing_options(p)
+            p.add_argument("--smoke", action="store_true", help="check execution without timing. Omit --mode when using --smoke")
+            p.add_argument("--build-dir", type=Path, help="dyno build directory with build.json and both workers")
+            p.add_argument("--host",type=Path,help="Linux label file from dyno host")
+    p = sub.add_parser("export", help="write a local copy for sharing",
+        description="Copy samples and selected metadata locally. Review host and build IDs before sharing.")
+    p.set_defaults(action="export")
+    p.add_argument("--from", dest="folder", type=Path, required=True, help="completed capture directory")
+    p.add_argument("--output", type=Path, required=True, help="new directory for the copy")
+    p.add_argument("--public", action="store_true", required=True, help="keep only approved metadata fields. Nothing is uploaded")
+    from worker_cache import DEFAULT
+    p = sub.add_parser("cache", help="inspect or trim verified local workers",
+                       description="Inspect cached workers with status. Preview removals with clean before using --apply.")
+    p.set_defaults(action="cache")
+    operations = p.add_subparsers(dest="operation", required=True)
+    for name in ("status","clean"):
+        op = operations.add_parser(name, description="List cached workers and sizes." if name == "status"
+                                       else "Preview cleanup, oldest first. Without --max-mib, --apply deletes all verified workers.")
+        op.add_argument("--cache-dir", type=Path, default=DEFAULT)
+        op.add_argument("--json", action="store_true")
+        if name == "clean":
+            op.epilog = ("Preview with ./dyno cache clean --max-mib 256. "
+                         "To apply the same limit, run ./dyno cache clean --max-mib 256 --apply.")
+            op.add_argument("--max-mib", type=int, default=0, help="keep at most this many MiB of verified workers (default 0)")
+            op.add_argument("--apply", action="store_true", help="rescan and delete selected workers. Repeat the same size limit and cache path")
+    if not argv:
+        cli.error("Choose a command. Run ./dyno --help for examples.")
+    args = cli.parse_args(argv)
+    if args.action == "run":
+        if args.source is not None:
+            if not args.source or args.build_dir or (args.preview and args.output):
+                cli.error("Use a nonempty PATH without --build-dir. Preview cannot save output.")
+        elif not (args.pair or args.lock):
+            if args.preview:
+                cli.error("Preview needs a local input. Try ./dyno run ../aws-lc --api EVP_PKEY_sign --preview.")
+            cli.error("Supply PATH, --pair DIR or --lock FILE. See ./dyno run --help.")
+        elif not args.output or args.preview or args.include:
+            cli.error("--pair and --lock require --output and cannot use --preview or --include")
+    if args.action == "compare" and "" in args.inputs:
+        cli.error("Empty path. Use . for the current directory.")
+    if args.action in ("results", "explain", "report") and args.api == "":
+        name = "--api" if args.action == "report" else "API"
+        cli.error(f"{name} cannot be empty. Supply a workload name or omit the filter.")
+    return args
+
+
+def deliver(result, action, *, end="\n", status=0):
+    """Flush a result before reporting success or closing the progress log."""
+    try:
+        print(result, end=end, flush=True)
+    except OSError as exc:
+        # Prevent a second flush during shutdown from masking the handled exit.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        progress.emit("failed", category="execution_failed")
+        if isinstance(exc, BrokenPipeError):
+            sys.exit(141)
+        print(json.dumps(dict(operation=action, category="execution_failed",
+                              error=f"Could not write result to stdout: {exc}")), file=sys.stderr)
+        sys.exit(2)
+    if status == 0:
+        progress.emit("completed")
+    sys.exit(status)
+
+
+def execute(args):
+    import compare
+    import reporting
+    from results import QueryError
+    from sources import plan, stage
+    from readiness import HostBusy
+    from suites import timing_request
+    from report import warn_single
+
+    try:
+        if getattr(args, "events", None):
+            progress.start(args.events, args.action)
+        if args.action == "cache":
+            from worker_cache import manage
+            info = manage(args)
+            if args.json:
+                deliver(json.dumps(info), args.action)
+            lines = [info["directory"]]
+            for row in info["entries"]:
+                state = "selected" if row["selected"] else "keep"
+                lines.append(f"{row['key']} {row['bytes']} {state}")
+            if info["skipped"]:
+                lines.append(" ".join(["Skipped", *info["skipped"]]))
+            lines.append("Verified {verified_bytes} bytes, selected {selected_bytes}, "
+                         "removed {removed_bytes}".format(**info))
+            deliver("\n".join(lines), args.action)
+        if args.action == "report":
+            text = reporting.run(args)
+            if text is not None:
+                deliver(text, args.action, end="")
+            sys.exit(0)
+        if args.action == "results":
+            from results import render
+            deliver(render(args), args.action)
+        if args.action == "explain":
+            from explain import explain
+            deliver(explain(args), args.action)
+        if args.action == "compare":
+            deliver(compare.compare(args), args.action)
+        if args.action == "check":
+            from interoperability import exchange
+            exchange(args.build.resolve(),args.output)
+            deliver(args.output.read_text(), args.action, end="")
+        if args.action == "export":
+            from share import export
+            deliver(json.dumps(export(args.folder, args.output), indent=2), args.action)
+        if args.action == "doctor":
+            from build import doctor
+            info = doctor()
+            deliver(json.dumps(info, indent=2), args.action, status=2 if info["missing"] else 0)
+        if args.action == "build":
+            from build import build_pair
+            deliver(json.dumps(build_pair(args.lock, args.output, args.jobs), indent=2), args.action)
+        if args.action == "run":
+            if args.source is not None:
+                deliver(compare.single(args), args.action)
+            from build import measure
+            from report import replay, ascii_report
+            from hostinfo import validate
+            if args.pair is not None:
+                if args.build_dir is not None:
+                    raise ValueError("--pair already selects its build. Remove --build-dir.")
+                args.lock = args.pair / "lock.json"
+                args.build_dir = args.pair / "build"
+            note = validate(json.loads(args.host.read_bytes())) if args.host else None
+            suite, smoke, requested = timing_request(args)
+            progress.emit("measuring", output=str(args.output))
+            measure(args.lock, args.output, args.build_dir, smoke, args.jobs, suite,
+                    study_host=note, requested=requested, options=args)
+            if args.pair is not None or args.api or args.mode or not args.json:
+                from report import combined, combined_text
+                result = combined(args.output)
+                deliver(json.dumps(result, indent=2) if args.json else combined_text(result), args.action)
+            report = replay(args.output)
+            if args.json:
+                warn_single(report)
+            deliver(json.dumps(report, indent=2) if args.json else ascii_report(report), args.action)
+        if args.action == "replay":
+            from report import replay, ascii_report
+            timer = args.timer or ("cpu" if args.json else "both")
+            if timer == "both":
+                from report import combined, combined_text
+                result = combined(args.folder, estimator=args.estimator)
+                deliver(json.dumps(result, indent=2) if args.json else combined_text(result), args.action)
+            report = replay(args.folder, timer, estimator=args.estimator)
+            if args.json:
+                warn_single(report)
+            deliver(json.dumps(report, indent=2) if args.json else ascii_report(report), args.action)
+        result = plan(args.spec, args.lock, args.offline) if args.action == "plan" else stage(args.lock, args.output)
+        deliver(json.dumps(result, indent=2), args.action)
+    except HostBusy as exc:
+        import shlex
+        category = "interrupted" if exc.interrupted else "host_busy"
+        progress.emit("failed", category=category, retry_argv=exc.command)
+        print(f"{exc}. Build retained.", file=sys.stderr)
+        if exc.capture is not None:
+            print(f"Output exists at {exc.capture}. Keep it as potentially incomplete.", file=sys.stderr)
+        elif exc.interrupted:
+            print("No capture directory remains.", file=sys.stderr)
+        else:
+            print("Timing did not start.", file=sys.stderr)
+        print(f"Retry with up to {exc.wait_idle}s for host readiness only.", file=sys.stderr)
+        print(shlex.join(exc.command), file=sys.stderr)
+        print(json.dumps(dict(operation=args.action, category=category, error=str(exc),
+                              recovery=dict(retryable=True, rebuild_required=False, argv=exc.command))),
+              file=sys.stderr)
+        sys.exit(130 if exc.interrupted else 2)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:
+        if isinstance(exc, FileExistsError):
+            category = "output_exists"
+        elif isinstance(exc, FileNotFoundError):
+            category = "unavailable_input"
+        elif isinstance(exc, QueryError):
+            category = "invalid_input"
+        elif args.action in ("replay", "export", "report"):
+            category = "invalid_evidence"
+        elif isinstance(exc, subprocess.CalledProcessError):
+            category = "unavailable_input" if args.action == "plan" else "execution_failed"
+        elif str(exc).startswith("No matched workloads"):
+            category = "unsupported_suite"
+        else:
+            category = "invalid_input"
+        progress.emit("failed", category=category)
+        print(json.dumps({"error": str(exc) or type(exc).__name__, "operation": args.action,
+                          "category": category}), file=sys.stderr)
+        sys.exit(2)
+
+
+def main(argv):
+    if argv and argv[0] in utilities:
+        script = Path(__file__).resolve().with_name(utilities[argv[0]][0])
+        sys.exit(subprocess.call([sys.executable, script, *argv[1:]]))
+    execute(parse(argv))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

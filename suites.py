@@ -1,0 +1,164 @@
+"""One stable operation order per suite, used by collection and replay."""
+import hashlib
+import json
+from pathlib import Path
+
+REGISTRY = Path(__file__).with_name("operations.json")
+_registry = REGISTRY.read_bytes()
+REGISTRY_SHA256 = hashlib.sha256(_registry).hexdigest()
+OPERATIONS = {row["id"]: row for row in json.loads(_registry)["workloads"]}
+CORE = dict(sign=192, verify=64, evp_sign=192, evp_verify=64, do_sign=192,
+            do_verify=64, digest_sign=192, digest_verify=64, keygen=192,
+            generate_only=192, evp_keygen=192, ecdh=64, evp_derive=64,
+            mul_base=256, mul_peer=64, mul_both=64)
+EXTRA = {name: 64 for name, row in OPERATIONS.items() if row["tier"] != "core"}
+EXTRA.update(key_check_public=1024, decode_uncompressed=1024, encode_uncompressed=1024,
+             encode_compressed=1024, point_dbl=1024, point_add=1024, point_is_on_curve=1024,
+             marshal_public=512, marshal_private=512, parse_public=512)
+
+
+def timing_boundary(key):
+    return OPERATIONS[key]["boundary"]
+
+
+def display_order(keys, suite):
+    """Put signing first in the screen without changing collection or replay validation."""
+    if suite not in ("libcrypto", "review"):
+        return list(keys)
+    priority = {"evp_sign": 0, "sign": 1, "evp_verify": 2, "verify": 3}
+    return sorted(keys, key=lambda key: priority.get(key, 4))
+
+
+def in_suite(spec, suite):
+    if suite in ("libcrypto", "review"):
+        return spec["scope"] == "both"
+    return not suite or spec["tier"] == suite
+
+
+def timing_options(parser):
+    parser.add_argument("--events", type=Path, metavar="FILE",
+                        help="write v1 JSON Lines progress to a fresh local file")
+    parser.add_argument("--wait-idle", type=int, default=0, metavar="SECONDS",
+                        help="wait this long for a quiet host and measurement lock (default 0)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mode", choices=("smoke", "quick", "review"),
+                      help="smoke checks execution only, quick times short batches, review times full batches")
+    mode.add_argument("--suite", choices=("smoke", "libcrypto", "core", "extended",
+                                          "specialized", "provider", "review"),
+                      help="choose a workload group instead of --mode")
+    parser.add_argument("--api", action="append", metavar="NAME",
+                        help="C name or workload ID. Repeat to combine. Defaults to quick timing. Compatible suites: smoke, libcrypto, review")
+
+
+def timing_request(args):
+    if args.wait_idle < 0:
+        raise ValueError("--wait-idle must be nonnegative")
+    mode = args.mode
+    if getattr(args, "smoke", False) and mode:
+        raise ValueError(f"Remove --smoke to keep --mode {mode}, or remove --mode {mode} to check execution only.")
+    if mode:
+        suite = "review" if mode == "review" else "libcrypto"
+    elif args.suite and args.suite != "smoke":
+        suite = args.suite
+    elif args.api:
+        suite = "libcrypto"
+    else:
+        suite = "core"
+    smoke = (getattr(args, "smoke", False) or mode == "smoke" or args.suite == "smoke"
+             or not (args.api or mode or args.suite))
+    return suite, smoke, selection(args.api, suite)
+
+
+def selection(names, suite):
+    if not names:
+        return None
+    if suite not in ("libcrypto", "review"):
+        raise ValueError(f"Replace --suite {suite} with --mode quick to time selected APIs, "
+                         f"or remove --api to run the {suite} suite.")
+    selected = set()
+    for name in names:
+        ids = [k for k, spec in OPERATIONS.items()
+               if name and in_suite(spec, suite) and matches(k, name)]
+        if not ids:
+            raise ValueError(f"Unknown shared API {name!r}. Use ./dyno explain --suite libcrypto")
+        # Prefer standalone API timings to composite workloads that also call it.
+        direct = [k for k in ids if len(OPERATIONS[k]["calls"]) == 1]
+        selected.update(direct or ids)
+    return sorted(selected)
+
+
+def workload_cycles(suite, builds, smoke, requested=None):
+    if requested is not None and suite not in ("libcrypto", "review"):
+        raise ValueError("API selection requires the shared workload suite")
+
+    if suite in ("libcrypto", "review"):
+        selected = CORE.copy()
+        for name, count in EXTRA.items():
+            if in_suite(OPERATIONS[name], suite) and all(
+                    builds[side]["probes"].get(name) == "supported" for side in ("left", "right")):
+                selected[name] = count
+        if requested is not None:
+            if (not isinstance(requested, list) or not requested
+                    or not all(isinstance(k, str) for k in requested)
+                    or requested != sorted(set(requested))):
+                raise ValueError("Expected sorted, unique workload IDs")
+            missing = set(requested) - selected.keys()
+            if missing:
+                raise ValueError("No matched workloads for " + ", ".join(sorted(missing))
+                                 + ". Inspect build.json probes.")
+            selected = {k:v for k,v in selected.items() if k in requested}
+        if suite == "review" and not smoke:
+            return selected
+        # Keep all 15 fixtures, paired rounds and controls. Shorten each batch.
+        return {name: 2 if smoke else max(2, count // 16 * 2)
+                for name, count in selected.items()}
+    if suite == "core":
+        selected = CORE.copy()
+    elif suite in ("extended", "specialized", "provider"):
+        selected = {}
+        for name, count in EXTRA.items():
+            row = OPERATIONS[name]
+            if row["tier"] != suite:
+                continue
+            if all(row["scope"] in ("both", builds[k]["repo"]) and
+                   builds[k]["probes"].get(name) == "supported" for k in ("left","right")):
+                selected[name] = count
+        if not selected:
+            raise ValueError("No matched workloads. See build.json probes and select compatible revisions.")
+    else:
+        raise ValueError("Unknown suite")
+    return {name: 2 if smoke else count for name, count in selected.items()}
+
+
+def public_name(operation):
+    """Keep API names and input variants distinct in every presentation."""
+    variants = {
+        "mul_peer":"EC_POINT_mul kP", "mul_base":"EC_POINT_mul kG",
+        "mul_both":"EC_POINT_mul nG+mP", "keygen":"EC_KEY_generate_key + lifetime",
+        "generate_only":"EC_KEY_generate_key only",
+        "key_check_public":"EC_KEY_check_key public",
+        "key_check_pair":"EC_KEY_check_key pair",
+        "decode_compressed":"EC_POINT_oct2point compressed",
+        "decode_uncompressed":"EC_POINT_oct2point uncompressed",
+        "encode_compressed":"EC_POINT_point2oct compressed",
+        "encode_uncompressed":"EC_POINT_point2oct uncompressed",
+        "stream_sign":"EVP_DigestSignInit/Update/Final",
+        "stream_verify":"EVP_DigestVerifyInit/Update/Final",
+        "ecdh_lifecycle":"EC_KEY_generate_key + ECDH_compute_key",
+        "ecdh_ephemeral":"EC_POINT_mul + encode/decode",
+    }
+    return variants.get(operation, OPERATIONS[operation]["calls"][0])
+
+
+def display_name(key):
+    """Clarify timed setup in text without renaming serialized API labels."""
+    if key == "keygen":
+        return "EC_KEY_generate_key (allocate, generate, free)"
+    if key == "generate_only":
+        return "EC_KEY_generate_key (generate only)"
+    return public_name(key)
+
+
+def matches(key, query):
+    names = [key, public_name(key), *OPERATIONS[key]["calls"]]
+    return not query or query.removesuffix("()").casefold() in {name.casefold() for name in names}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "name": "aws-lc-vendored-vs-local-bignum",
+  "profile": "default",
+  "sources": {
+    "wrapper": { "repo": "aws-lc", "path": "../../aws-lc", "ref": "HEAD" },
+    "candidate": { "repo": "s2n-bignum", "path": "../../s2n-bignum", "ref": "HEAD" }
+  },
+  "left": { "source": "wrapper", "bignum": { "mode": "vendored" } },
+  "right": { "source": "wrapper", "bignum": { "mode": "import", "source": "candidate" } }
+}
