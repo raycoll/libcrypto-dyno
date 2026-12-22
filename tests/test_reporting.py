@@ -86,11 +86,11 @@ class TimingLayout(unittest.TestCase):
         from report import combined_text
         lines = combined_text(self.data).splitlines()
         self.assertIn("CPU time per call", lines)
-        header = lines[lines.index("CPU time per call") + 1]
-        self.assertEqual(" ".join(header.split()), "Operation Left (us) Right (us) Change")
+        header = next(line for line in lines if line.startswith("Operation"))
+        self.assertEqual(" ".join(header.split()), "Operation Before (us) After (us) Change")
         first = next(s for s in lines if s.startswith("EVP_PKEY_sign"))
         last = next(s for s in lines if s.startswith("EC_KEY_generate_key + ECDH_compute_key"))
-        self.assertLessEqual(max(map(len, lines)), 72)
+        self.assertLessEqual(max(map(len, lines)), 80)
         # The paired ratio is 4, even though the displayed medians give 100 / 25.1.
         self.assertEqual(first.split()[1:], ["100.000", "25.100", "-75.0%"])
         self.assertEqual([i for i, ch in enumerate(first) if ch == "."][:2],
@@ -115,3 +115,67 @@ class TimingLayout(unittest.TestCase):
         self.assertEqual(cpu[4:], wall[4:])
         self.assertIn("3.885", lines[controls-1])
         self.assertEqual(len({line for line in lines if line.startswith("us/call")}), 1)
+
+
+class ComparisonHeader(unittest.TestCase):
+    def setUp(self):
+        def build(commit, pin):
+            return dict(repo="aws-lc", commit=commit*40, s2n_commit=pin*40,
+                        worker_sha256="f"*64, archive=commit*64,
+                        toolchain=["Apple clang version 21.0.0 (clang-2100)"],
+                        settings=dict(CMAKE_BUILD_TYPE="Release", OPENSSL_NO_ASM="OFF", FIPS="OFF"))
+        self.builds = dict(left=build("a", "c"), right=build("b", "d"))
+        self.reg = dict(curve="p521", registered="today", builds=self.builds, rounds=24,
+                        smoke=False, host=dict(os="Darwin", kernel="27.0.0", arch="arm64",
+                                               cpu="Apple M5 Max", placement="OS-selected",
+                                               version="ProductName: macOS\nProductVersion: 27.0"))
+
+    def test_shared_build(self):
+        from report import report_header
+        lines = report_header(dict(registration=self.reg), brief=True)
+        self.assertEqual(lines[0], "P-521")
+        self.assertIn("OS            macOS 27.0", lines)
+        self.assertIn("CPU           Apple M5 Max (arm64)", lines)
+        self.assertIn("Build         Release, assembly on, FIPS off", lines)
+        self.assertEqual(" ".join(lines).count("Apple Clang 21.0.0"), 1)
+        self.assertIn(["AWS-LC", "aaaaaaaa", "bbbbbbbb"], [line.split() for line in lines])
+        self.assertIn(["s2n-bignum", "cccccccc", "dddddddd"], [line.split() for line in lines])
+
+    def test_different_builds(self):
+        from report import report_header
+        self.builds["right"]["toolchain"] = ["clang version 20.1.0"]
+        self.builds["right"]["settings"]["OPENSSL_NO_ASM"] = "ON"
+        lines = report_header(dict(registration=self.reg), brief=True)
+        compiler = next(line for line in lines if line.startswith("Compiler"))
+        build = next(line for line in lines if line.startswith("Build "))
+        self.assertLess(compiler.index("Apple Clang 21"), compiler.index("Clang 20"))
+        self.assertLess(build.index("assembly on"), build.index("assembly off"))
+        self.assertLessEqual(max(map(len, lines)), 80)
+
+    def test_supplied_headers(self):
+        from report import report_header
+        for build in self.builds.values():
+            for key in ("settings", "commit", "s2n_commit"):
+                del build[key]
+            build.update(origin="supplied", profile="unknown", headers_sha256="a"*64)
+        lines = report_header(dict(registration=self.reg), brief=True)
+        self.assertIn(["Archive", "a"*12, "b"*12], [line.split() for line in lines])
+        self.assertNotIn("clang", " ".join(lines).lower())
+        self.assertIn("unknown", " ".join(lines).lower())
+
+    def test_complete_report(self):
+        from reporting import render
+        keys = ("evp_sign", "sign", "evp_verify", "verify", "point_add")
+        bounds = dict(cross=(.99, 1, 1.01), left_self=(.99, 1, 1.01), right_self=(.99, 1, 1.01))
+        rows = [dict(operation=op, api=op, intervals=bounds, us=[1, 1]) for op in keys]
+        session = dict(self.reg, raw_sha256="0"*64, suite="core", estimator="paired-v3",
+                       peak_load=0, exclusion="", cpu=rows, wall=rows, joint=dict.fromkeys(keys, "within 5%"))
+        text = render([session], "slack")
+        self.assertEqual(text.count("EC_POINT_add"), 1)
+        self.assertLess(text.index("EVP_PKEY_sign"), text.index("EC_POINT_add"))
+        self.assertIn("5 operations, 5 within 5%", text)
+
+    def test_direction_counts(self):
+        from report import timing_summary
+        counts = timing_summary(["left", "left", "right", "within 5%", "control failure"], directional=True)
+        self.assertEqual(counts, "5 operations, 1 faster, 2 slower, 1 within 5%, 1 control failure")

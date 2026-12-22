@@ -83,22 +83,30 @@ the build against itself.
 
 ## Read a timing table
 
-`compare`, `run` and `replay` list each timed operation. An operation
-can be a single call, a variant such as `EC_POINT_mul kG`, or a sequence
-such as key generation followed by ECDH.
+For several operations, `compare`, `run` and `replay` show the host and
+shared build settings once. Different settings appear under the two
+inputs, alongside revisions and any patch IDs. For a supplied archive,
+Dyno identifies the archive by its SHA-256 prefix. Headers can suggest
+the library, but the compiler that built the worker tells you nothing
+about how that archive was built.
 
-- **Left (us)** and **Right (us)** show median thread CPU time in
+- **Before** is the first input (left). **After** is the second (right).
+  These labels follow input order, even if you reverse the revisions.
+- **Before (us)** and **After (us)** show median thread CPU time in
   microseconds per call.
-- **Change** shows the percentage change in CPU time from left to right.
-  A negative value means the right build took less time. Dyno uses paired
-  rounds, so the percentage can differ from a calculation using the two
-  displayed medians.
+- **Change** is the paired percentage change from Before to After.
+  A negative value means After took less time. The percentage can differ
+  from a calculation using the two displayed medians.
 
-Dyno checks CPU and wall time before reporting a change. If both intervals
-fit inside the 5% band, the row says `within 5%`. If the result is uncertain,
-a control fails, the clocks disagree or the session is excluded, the row
-gives the reason in place of the timings. `report --format ascii` uses the
-same table for multiple operations.
+The summary counts how often After was faster or slower. Dyno checks
+both CPU and wall time and the same-build controls. If both intervals
+fit inside the 5% band, the row says `within 5%`. Uncertain results,
+failed controls, clock disagreements and exclusions stay visible with
+the reason in place of the timings.
+
+To review every operation measured in a capture, omit `--api`. The
+ASCII and Slack reports include the full table, including variants such
+as `EC_POINT_mul kG` and sequences such as key generation followed by ECDH.
 
 Use `--verbose` for CPU and wall times, paired left/right ratios, 95%
 intervals, same-build checks and full build IDs. A ratio of 2 means the

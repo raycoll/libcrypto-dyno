@@ -1,7 +1,8 @@
 """Render one set of joint decisions for people and automated callers."""
 from curves import curve_of, bench_option, curve_title
-from report import decision_line, timing_summary, timing_change, timing_table
-from measurement import change_percent, saving
+from report import comparison_lines, decision_line, timing_details, timing_summary, timing_change
+from timing_header import header_lines
+from measurement import ROUNDS, change_percent, saving
 import csv
 import io
 import hashlib
@@ -100,38 +101,62 @@ def report_estimator(sessions):
     return methods.pop()
 
 
-def text_report(sessions, reports, fmt):
-    markdown = fmt in ("markdown", "github")
-    slack = fmt == "slack"
+def session_lines(session, *, multiple, width):
+    rows = session["cpu"]
+    details = []
+    if multiple:
+        details.extend([("Captured", session["registered"]), ("Sample ID", session["raw_sha256"][:12])])
+    if session["smoke"]:
+        yield from header_lines(session, width=width, details=details)
+        yield ""
+        yield "Execution check only, no timings"
+        yield from (display_name(row["operation"]) for row in rows)
+        return
+    # All timed captures pass the v2 round-count check during discovery.
+    reg = dict(session, rounds=session.get("rounds", ROUNDS))
+    if len(rows) != 1 or session["exclusion"]:
+        yield from comparison_lines(reg, rows, session["joint"], session["exclusion"],
+                                    width=width, details=details)
+        return
+    yield summary(session)
+    yield from header_lines(reg, width=width, labels=("Left", "Right"), details=details)
+    yield ""
+    yield from timing_details(rows[0], session["wall"][0], width, 0)
+
+
+def plain_report(sessions, fmt, width):
+    sections = []
+    for session in sessions:
+        lines = session_lines(session, multiple=len(sessions) > 1, width=width)
+        section = "\n".join(lines)
+        if fmt == "slack":
+            section = "```\n" + section + "\n```"
+        sections.append(section)
+    return "\n\n".join(sections).encode("ascii", "backslashreplace").decode()
+
+
+def text_report(sessions, reports, fmt, *, width=80):
+    if fmt in ("ascii", "slack"):
+        if fmt == "slack" and any(not s["smoke"] for s in sessions):
+            report_estimator(sessions)
+        return plain_report(sessions, fmt, width)
     timed = any(not session["smoke"] for session in sessions)
     title = curve_title(sessions) + (" operation timings" if timed else " execution checks (no timing)")
-    lines = [("## "+title if markdown else "*"+title+"*" if slack else title)]
-    if timed and fmt != "ascii":
+    lines = ["## " + title]
+    if timed:
         lines.append(f"Median thread CPU time | {report_estimator(sessions)} | CPU and wall time must agree on the change")
         if any(status in ("left", "right") for s in sessions for status in s["joint"].values()):
             lines.append("Percentages show the change in right CPU time relative to left.")
     for session, info in zip(sessions, reports, strict=True):
         rows = info["observations"]
-        # Keep a standalone decision inside a copied table or chat block.
-        if info["smoke"]:
-            show_heading = len(sessions) > 1
-        else:
-            show_heading = len(rows) != 1 or fmt == "ascii"
+        show_heading = len(sessions) > 1 if info["smoke"] else len(rows) != 1
+        lines.append("")
         if show_heading or session["exclusion"]:
-            heading = summary(session)
-            lines.extend(["", "### "+heading if markdown else "*"+heading+"*" if slack else heading])
-        else:
-            lines.append("")
+            lines.append("### " + summary(session))
         host = f"{info['cpu']} | {info['arch']} | {info['os']} {info['kernel'] or ''}"
         if info["logical"]:
             host += f" | {info['logical']} logical CPUs"
-        if fmt == "ascii":
-            details = [f"{info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}", info["registered"], host]
-            if not info["smoke"]:
-                details += [f"Median thread CPU time | {info['estimator']}",
-                            "CPU and wall time must agree on the change."]
-        else:
-            details = [f"{info['registered']} | {info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}",host]
+        details = [f"{info['registered']} | {info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}",host]
         if len(sessions) > 1:
             details[0] = curve_of(session).label + " | " + details[0]
         if info["peak_load"] is not None:
@@ -141,49 +166,29 @@ def text_report(sessions, reports, fmt):
             details.append(f"{side:5} {identify(build)} | {build.get('profile','unknown')}")
         compilers = dict.fromkeys(info[side+"_compiler"] for side in ("left","right"))
         details.extend(c for c in compilers if c)
-        lines.extend(("- " if markdown else "")+line for line in details)
-        if fmt == "ascii" and len(rows) > 1 and not info["smoke"]:
-            lines.append("")
-            lines.extend(timing_table(session["cpu"], session["joint"]))
-            continue
-        if markdown and info["smoke"]:
-            lines.append("")
-        if markdown and not info["smoke"]:
-            lines.extend(["", "| Operation | Left CPU us/call | Right CPU us/call | Paired left/right (95%) | Change |",
+        lines.extend("- " + line for line in details)
+        lines.append("")
+        if not info["smoke"]:
+            lines.extend(["| Operation | Left CPU us/call | Right CPU us/call | Paired left/right (95%) | Change |",
                           "|---|---:|---:|---:|---|"])
-        if slack:
-            if len(rows) > 4:
-                lines.append(f"First 4 of {len(rows)} in fixed API order. Use --format ascii for all rows.")
-            lines.append("```")
-        for row in rows[:4] if slack else rows:
+        for row in rows:
             api = display_name(row["operation"])
             if info["smoke"]:
-                lines.append(f"- `{api}`" if markdown else api)
+                lines.append(f"- `{api}`")
                 continue
             a, b = f"{row['cpu_left_us']:.3f}", f"{row['cpu_right_us']:.3f}"
             interval = (f"{row['cpu_cross_ratio']:.3f} [{row['cpu_cross_low']:.3f}, "
                         f"{row['cpu_cross_high']:.3f}]")
             label = timing_change(row["decision"], row["cpu_cross_ratio"])
-            if markdown:
-                lines.append(f"| `{api}` | {a} | {b} | {interval} | {label} |")
-            else:
-                if slack or len(rows) > 1 or session["exclusion"]:
-                    lines.append(f"{api}   {label}")
-                lines.append(f"  {row['operation']} | CPU us/call   left {a}   right {b}")
-                lines.append(f"  paired left/right (95% interval)   {interval}")
-        if slack:
-            lines.append("```")
+            lines.append(f"| `{api}` | {a} | {b} | {interval} | {label} |")
     lines.extend(["","Build IDs do not establish runtime dispatch or proof coverage."])
     lines.extend(["", "Inspect one operation with ./dyno explain ID --from CAPTURE"])
     if timed:
-        lines.append("Wall times and controls are in ./dyno report --from CAPTURE --format csv"
-                     if fmt == "ascii" else
-                     "For wall times and same-build checks, run ./dyno report --from CAPTURE --format csv")
-    text = "\n".join(lines)
-    return text.encode("ascii","backslashreplace").decode() if fmt == "ascii" else text
+        lines.append("For wall times and same-build checks, run ./dyno report --from CAPTURE --format csv")
+    return "\n".join(lines)
 
 
-def render(sessions, fmt):
+def render(sessions, fmt, *, width=80):
     if fmt == "html":
         from result_paper import render_paper
         return render_paper(sessions)
@@ -192,7 +197,7 @@ def render(sessions, fmt):
         return json.dumps(dict(schema_version=1, sessions=reports), indent=2, allow_nan=False)
     if fmt == "csv":
         return table(reports)
-    return text_report(sessions, reports, fmt)
+    return text_report(sessions, reports, fmt, width=width)
 
 
 def bundle(folder, output, curve_filter=None):
@@ -247,7 +252,8 @@ def run(args):
     if args.public:
         raise QueryError("Remove --public for a report, or use --format bundle --public --output FILE for a local ZIP.")
     sessions = discover(args.folder, args.api, None, estimates=True, curve_filter=args.bench)
-    text = render(sessions, args.format).rstrip("\n")+"\n"
+    width = args.columns if args.format == "ascii" and not args.output else 80
+    text = render(sessions, args.format, width=width).rstrip("\n")+"\n"
     if args.output:
         with args.output.open("x",encoding="utf-8",newline="") as stream:
             stream.write(text)

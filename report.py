@@ -2,8 +2,7 @@
 from textwrap import wrap
 
 from evidence import load
-from curves import curve_of
-from hostinfo import display
+from timing_header import header_lines
 from local_io import FIXTURE
 from measurement import CONTROL, ESTIMATOR, LEGACY, change_percent, dependency, interval, joint_verdict, outcome
 from suites import display_name
@@ -38,28 +37,31 @@ def identify(side):
     return label + " worker@" + side["worker_sha256"][:10]
 
 
-def report_header(report, *, brief=False):
+def report_header(report, *, brief=False, width=80):
     reg = report["registration"]
     host = reg["host"]
-    lines = [curve_of(reg).label + " | " + reg["registered"], " | ".join([
-        display(host), host["arch"],
-        host["os"],host["kernel"],host["placement"]])]
-    if not reg["smoke"]:
-        lines.append("Estimator " + report.get("estimator", LEGACY))
-    if "thread_clock_ns" in host:
-        lines.append(f"Memory {host.get('hw.memsize','unknown')} bytes | SMT set {host['smt_siblings']} | "
-                     f"governor {host['governor']} | thread clock resolution {host['thread_clock_ns']} ns")
-    for side, build in reg["builds"].items():
-        lines.append(f"{side:5}  {identify(build)}")
-        if brief:
-            continue
-        if build.get("origin") == "supplied":
-            lines.extend(["       Source and flags unknown", "archive SHA-256 " + build["archive"],
-                          "headers SHA-256 " + build["headers_sha256"]])
-        else:
-            lines.append(f"       {build['repo']} commit {build['commit']}")
-    if brief and any(b.get("origin") == "supplied" for b in reg["builds"].values()):
-        lines.append("Source and flags unknown for supplied archives.")
+    details = []
+    if not brief:
+        details.append(("Captured", reg["registered"]))
+        if not reg["smoke"]:
+            details.append(("Estimator", report.get("estimator", LEGACY)))
+        if host.get("placement"):
+            details.append(("Placement", host["placement"]))
+        if "thread_clock_ns" in host:
+            details.extend([("Memory", f"{host.get('hw.memsize', 'unknown')} bytes"),
+                            ("SMT set", host["smt_siblings"]), ("Governor", host["governor"]),
+                            ("Thread clock", f"{host['thread_clock_ns']} ns")])
+    lines = list(header_lines(reg, width=width, labels=("Left", "Right"), details=details))
+    if not brief:
+        for side, build in reg["builds"].items():
+            lines.extend(["", side.capitalize() + " build"])
+            for name, field in (("Commit", "commit"), ("Archive SHA256", "archive"),
+                                ("Headers SHA256", "headers_sha256"), ("Worker SHA256", "worker_sha256"),
+                                ("Patch SHA256", "input_patch_sha256")):
+                if build.get(field):
+                    lines.append(f"{name:16}{build[field]}")
+            if dependency(build):
+                lines.append(f"s2n-bignum      {dependency(build)}")
     return lines
 
 
@@ -83,20 +85,26 @@ def ascii_report(report):
     return "\n".join(lines+["","Same-build checks (95%)             Left control     Right control"]+controls)
 
 
-def timing_summary(decisions):
+def timing_summary(decisions, *, directional=False):
     from collections import Counter
     counts = Counter(decisions)
     total = sum(counts.values())
-    differences = counts.pop("left", 0) + counts.pop("right", 0)
+    faster, slower = counts.pop("right", 0), counts.pop("left", 0)
+    differences = faster + slower
     parts = [f"{total} operation" + ("s" if total != 1 else "")]
-    if differences:
+    if directional:
+        if faster:
+            parts.append(f"{faster} faster")
+        if slower:
+            parts.append(f"{slower} slower")
+    elif differences:
         noun = "difference" if differences == 1 else "differences"
         parts.append(f"{differences} {noun} beyond 5%")
     for status, n in sorted(counts.items(), key=lambda item: item[0] != "within 5%"):
         if n > 1 and status in ("control failure", "clock disagreement"):
             status += "s"
         parts.append(f"{n} {status}")
-    return " | ".join(parts)
+    return (", " if directional else " | ").join(parts)
 
 
 def timing_change(status, ratio):
@@ -157,7 +165,18 @@ def timing_table(cpu, decisions, width=80):
         label = status if change is None else f"{change:+.1f}%"
         rows.append((name, f"{left:.3f}", f"{right:.3f}", label))
     yield "CPU time per call"
-    yield from aligned_table(("Operation", "Left (us)", "Right (us)", "Change"), rows, width)
+    yield ""
+    yield from aligned_table(("Operation", "Before (us)", "After (us)", "Change"), rows, width)
+
+
+def comparison_lines(reg, rows, decisions, exclusion, *, width=80, details=()):
+    if exclusion:
+        yield from wrap(f"EXCLUDED: {exclusion}. Do not cite these timings.", width)
+    yield from header_lines(reg, width=width, details=details)
+    yield ""
+    yield from timing_table(rows, decisions, width)
+    yield ""
+    yield from wrap(timing_summary(decisions.values(), directional=True), width)
 
 
 def timing_details(a, b, width, time_width):
@@ -186,30 +205,26 @@ def combined_text(data, *, verbose=False, width=80):
         return ascii_report(cpu)
     rows = cpu["results"]
     single = len(rows) == 1 and not data["exclusion"]
+    if not single and not verbose:
+        method = cpu.get("estimator", ESTIMATOR)
+        details = [("Estimator", method)] if method != ESTIMATOR else []
+        return "\n".join(comparison_lines(reg, rows, data["joint"], data["exclusion"],
+                                          width=width, details=details))
     if data["exclusion"]:
         heading = f"EXCLUDED | {data['exclusion']} | do not cite these timings"
     elif single:
         heading = decision_line(rows[0], data["joint"][rows[0]["operation"]])
     else:
         heading = timing_summary(data["joint"].values())
-    compact = not single and not verbose
-    lines = [heading, *report_header(cpu, brief=not verbose)]
+    lines = [heading, "", *report_header(cpu, brief=not verbose, width=width), ""]
     digest = cpu["manifest"]["sha256"]["raw.csv"]
     if not verbose:
         lines.append("raw.csv SHA-256 prefix " + digest[:12])
     else:
         lines.append("raw.csv SHA-256 " + digest)
-    if "rounds" in reg:
-        lines.append(f"{reg['rounds']} rounds in one session")
-    lines = [line for text in lines for line in wrap(text, width, break_on_hyphens=False)]
-    if compact:
-        lines.append("")
-        lines.extend(timing_table(rows, data["joint"], width))
-        lines.append("")
-        lines.extend(wrap("Use --verbose for ratios, intervals, controls and build IDs.", width))
-        return "\n".join(lines)
+    lines = [line for text in lines for line in (wrap(text, width, break_on_hyphens=False) or [""])]
     if any(status in ("left", "right") for status in data["joint"].values()):
-        lines.extend(wrap("CPU change is relative to the left build. Both clocks must agree.", width))
+        lines.extend(wrap("CPU change is relative to the left build.", width))
 
     wall = data["wall"]["results"]
     time_width = max((len(f"{us:.3f}") for row in rows + wall for us in row["us"]), default=0)

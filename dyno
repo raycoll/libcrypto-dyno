@@ -197,7 +197,7 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     if not argv:
         cli.error("Choose a command. Run ./dyno --help for examples.")
     args = cli.parse_args(argv)
-    if args.action in ("compare", "run", "replay"):
+    if args.action in ("compare", "run", "replay", "report"):
         import shutil
         args.columns = min(80, shutil.get_terminal_size().columns) if sys.stdout.isatty() else 80
     if args.action == "explain" and args.api and parse_bench(args.api) in CURVES:

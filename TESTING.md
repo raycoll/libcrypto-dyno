@@ -9,8 +9,11 @@ bash ci/check.sh
 ## Check ASCII alignment
 
 Replay a capture with several operations at 80 columns. Check that the
-table lines up `Operation`, `Left (us)`, `Right (us)` and `Change`. Compare
-it with `report --format ascii` for the same capture. Verify the paired CPU
+table lines up `Operation`, `Before (us)`, `After (us)` and `Change`. Check
+that ASCII and Slack reports include every measured row, including those
+within 5%. Reverse the inputs to check faster and slower counts. Compare
+two builds with different settings, then check that a supplied archive
+shows its digest without a guessed compiler or revision. Verify the paired CPU
 change against `replay --timer both --json` and check both ratios and
 intervals with `--verbose`.
 

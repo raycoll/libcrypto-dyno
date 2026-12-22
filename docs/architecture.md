@@ -15,7 +15,7 @@ Git revisions or static archives + benchmark ID
                                         ↓
                            timed batches and controls
                                         ↓
-                registration + samples → replay → reports
+                registration + samples → replay → timing table and reports
 ```
 
 - `curves.py` defines each curve's input sizes and corpus identity.
@@ -38,6 +38,8 @@ Git revisions or static archives + benchmark ID
 - `measurement.py` defines the schedule and paired estimates.
   `report.py` reads saved measurements so [replay](cli.md#replay-a-session)
   can recompute the result without rebuilding either library.
+  `timing_header.py` formats recorded host and build facts. `report.py` and
+  `reporting.py` share the comparison table for terminal and saved reports.
 
 [Local bignum import](../examples/local-import.json) compares the same
 AWS-LC revision with its vendored code and a separate s2n-bignum checkout.
