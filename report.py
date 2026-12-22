@@ -122,7 +122,7 @@ def aligned_table(header, rows, width=80):
     widths = [max(map(len, column)) for column in zip(*full, strict=True)]
     widths[0] = max(len(row[0]) for row in (header, *rows))
     gaps = len(header) - 1
-    # Keep time and ratio pairs together when space is tight.
+    # Keep paired columns together when space is tight.
     padding = [2] * gaps
     if sum(widths) + sum(padding) > width:
         padding[1::2] = [1] * (gaps // 2)
@@ -143,23 +143,21 @@ def aligned_table(header, rows, width=80):
         yield name.ljust(label) + cells
 
 
-def timing_table(cpu, wall, decisions, width=80):
+def timing_table(cpu, decisions, width=80):
     rows = []
-    for a, b in zip(cpu, wall, strict=True):
-        key = a["operation"]
+    for row in cpu:
+        key = row["operation"]
         name = "EC_KEY_generate_key + alloc/free" if key == "keygen" else display_name(key)
         status = decisions[key]
         if status not in ("left", "right", "within 5%"):
             rows.append((name, status))
             continue
-        left, right = a["us"]
-        ratio = a["intervals"]["cross"][1]
-        elapsed = b["intervals"]["cross"][1]
-        change = change_percent(status, ratio)
-        decision = status if change is None else f"{change:+.1f}%"
-        rows.append((name, f"{left:.3f}", f"{right:.3f}", f"{ratio:.3f}x", f"{elapsed:.3f}x", decision))
-    yield from wrap("CPU us/call | paired left/right | right CPU change vs left", width)
-    yield from aligned_table(("Operation", "Left", "Right", "CPU", "Wall", "Change"), rows, width)
+        left, right = row["us"]
+        change = change_percent(status, row["intervals"]["cross"][1])
+        label = status if change is None else f"{change:+.1f}%"
+        rows.append((name, f"{left:.3f}", f"{right:.3f}", label))
+    yield "CPU time per call"
+    yield from aligned_table(("Operation", "Left (us)", "Right (us)", "Change"), rows, width)
 
 
 def timing_details(a, b, width, time_width):
@@ -206,9 +204,9 @@ def combined_text(data, *, verbose=False, width=80):
     lines = [line for text in lines for line in wrap(text, width, break_on_hyphens=False)]
     if compact:
         lines.append("")
-        lines.extend(timing_table(rows, data["wall"]["results"], data["joint"], width))
+        lines.extend(timing_table(rows, data["joint"], width))
         lines.append("")
-        lines.extend(wrap("Use --verbose for intervals, controls and full build IDs.", width))
+        lines.extend(wrap("Use --verbose for ratios, intervals, controls and build IDs.", width))
         return "\n".join(lines)
     if any(status in ("left", "right") for status in data["joint"].values()):
         lines.extend(wrap("CPU change is relative to the left build. Both clocks must agree.", width))

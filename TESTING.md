@@ -8,11 +8,14 @@ bash ci/check.sh
 
 ## Check ASCII alignment
 
-Replay a multi-workload capture at 80 columns, then repeat with
-`--verbose` and `--timer both --json`. The default should line up the
-left and right times and both ratios. Compare the detailed intervals with
-the JSON. Check a capture with a failed control. The default must show
-the reason and leave out the affected ratio. Check a single workload and
+Replay a capture with several operations at 80 columns. Check that the
+table lines up `Operation`, `Left (us)`, `Right (us)` and `Change`. Compare
+it with `report --format ascii` for the same capture. Verify the paired CPU
+change against `replay --timer both --json` and check both ratios and
+intervals with `--verbose`.
+
+Try a capture with a failed control. The compact row should show the
+reason without any timings or percentage. Check a single operation and
 an execution-only capture too.
 
 ## Check both benchmarks

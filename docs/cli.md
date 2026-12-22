@@ -87,19 +87,23 @@ the build against itself.
 can be a single call, a variant such as `EC_POINT_mul kG`, or a sequence
 such as key generation followed by ECDH.
 
-- **Left** and **Right** show median thread CPU time in microseconds per call.
-- **CPU** and **Wall** show paired left/right ratios. A ratio of 2 means
-  the right build took half the time.
-- **Change** shows the difference in CPU time on the right relative to
-  the left. A negative percentage means the right build took less time.
+- **Left (us)** and **Right (us)** show median thread CPU time in
+  microseconds per call.
+- **Change** shows the percentage change in CPU time from left to right.
+  A negative value means the right build took less time. Dyno uses paired
+  rounds, so the percentage can differ from a calculation using the two
+  displayed medians.
 
-If the result is uncertain, a control fails, the clocks disagree or the
-session is excluded, the row gives the reason in place of the timings.
-`report --format ascii` uses the same table for multiple operations.
+Dyno checks CPU and wall time before reporting a change. If both intervals
+fit inside the 5% band, the row says `within 5%`. If the result is uncertain,
+a control fails, the clocks disagree or the session is excluded, the row
+gives the reason in place of the timings. `report --format ascii` uses the
+same table for multiple operations.
 
-Use `--verbose` to see each operation's timings, 95% intervals, same-build
-checks and full build IDs. Single-operation runs already show the intervals
-and checks. To expand a saved run without timing it again, run
+Use `--verbose` for CPU and wall times, paired left/right ratios, 95%
+intervals, same-build checks and full build IDs. A ratio of 2 means the
+right build took half the time. Single-operation runs already show the
+ratios, intervals and checks. To expand a saved run, use
 
 ```sh
 ./dyno replay --from runs/timing --verbose

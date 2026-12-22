@@ -78,20 +78,22 @@ class TimingLayout(unittest.TestCase):
                         registration=dict(registered="today", smoke=False, builds={},
                                           host=dict(os="Darwin", kernel="27", arch="arm64",
                                                     placement="OS-selected")))
-        self.data = dict(cpu=clock([("evp_sign", [100, 25], 4), ("ecdh_lifecycle", [1, 1], 1)]),
+        self.data = dict(cpu=clock([("evp_sign", [100, 25.1], 4), ("ecdh_lifecycle", [1, 1], 1)]),
                          wall=clock([("evp_sign", [101, 26], 3.885), ("ecdh_lifecycle", [1, 1], 1)]),
                          joint={"evp_sign": "right", "ecdh_lifecycle": "within 5%"}, exclusion="")
 
     def test_compact_columns(self):
         from report import combined_text
         lines = combined_text(self.data).splitlines()
-        self.assertIn(["Operation", "Left", "Right", "CPU", "Wall", "Change"],
-                      [line.split() for line in lines])
+        self.assertIn("CPU time per call", lines)
+        header = lines[lines.index("CPU time per call") + 1]
+        self.assertEqual(" ".join(header.split()), "Operation Left (us) Right (us) Change")
         first = next(s for s in lines if s.startswith("EVP_PKEY_sign"))
         last = next(s for s in lines if s.startswith("EC_KEY_generate_key + ECDH_compute_key"))
-        self.assertLessEqual(max(map(len, lines)), 80)
-        self.assertEqual(first.split()[1:], ["100.000", "25.000", "4.000x", "3.885x", "-75.0%"])
-        self.assertEqual([i for i, ch in enumerate(first) if ch == "."][:4],
+        self.assertLessEqual(max(map(len, lines)), 72)
+        # The paired ratio is 4, even though the displayed medians give 100 / 25.1.
+        self.assertEqual(first.split()[1:], ["100.000", "25.100", "-75.0%"])
+        self.assertEqual([i for i, ch in enumerate(first) if ch == "."][:2],
                          [i for i, ch in enumerate(last) if ch == "."])
         self.assertTrue(last.endswith("within 5%"))
 
@@ -100,8 +102,8 @@ class TimingLayout(unittest.TestCase):
         self.data["wall"]["results"][0]["intervals"]["right_self"] = (.92, 1, 1.01)
         self.data["joint"]["evp_sign"] = "control failure"
         text = combined_text(self.data)
-        self.assertIn("control failure", next(s for s in text.splitlines() if s.startswith("EVP_PKEY_sign")))
-        self.assertNotIn("3.885", text)
+        row = next(s for s in text.splitlines() if s.startswith("EVP_PKEY_sign"))
+        self.assertEqual(row.split(), ["EVP_PKEY_sign", "control", "failure"])
 
     def test_detail_columns(self):
         from report import combined_text

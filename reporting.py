@@ -144,7 +144,7 @@ def text_report(sessions, reports, fmt):
         lines.extend(("- " if markdown else "")+line for line in details)
         if fmt == "ascii" and len(rows) > 1 and not info["smoke"]:
             lines.append("")
-            lines.extend(timing_table(session["cpu"], session["wall"], session["joint"]))
+            lines.extend(timing_table(session["cpu"], session["joint"]))
             continue
         if markdown and info["smoke"]:
             lines.append("")
