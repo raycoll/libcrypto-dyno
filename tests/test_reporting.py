@@ -15,7 +15,7 @@ class Reports(unittest.TestCase):
         from reporting import summary
         session = dict(smoke=False, exclusion="", joint={"a":"left","b":"right",
                                                          "c":"control failure","d":"within 5%"})
-        self.assertEqual(summary(session), "4 workloads | 2 differences beyond 5% | 1 within 5% | 1 control failure")
+        self.assertEqual(summary(session), "4 operations | 2 differences beyond 5% | 1 within 5% | 1 control failure")
 
     def test_relative_time(self):
         from report import timing_change
@@ -37,7 +37,7 @@ class Reports(unittest.TestCase):
                                       joint={"sign": "within 5%"}))
         self.assertIn("ECDSA_sign", text.splitlines()[0])
         self.assertEqual(text.count("within 5%"), 1)
-        self.assertNotIn("1 workload", text)
+        self.assertNotRegex(text, r"\b1 (?:operation|workload)\b")
 
     def test_smoke_list(self):
         from report import ascii_report
@@ -59,6 +59,57 @@ class Reports(unittest.TestCase):
         session["builds"] = {"left": {}, "right": {}}
         with patch("reporting.identify", return_value="build"):
             text = text_report([session], [info], "markdown")
-        header = next(line for line in text.splitlines() if line.startswith("| API"))
+        header = next(line for line in text.splitlines() if line.startswith("| "))
+        self.assertTrue(header.startswith("| Operation |"))
+        self.assertTrue(header.endswith("| Change |"))
         self.assertIn("us/call", header)
         self.assertIn("left/right", header)
+
+
+class TimingLayout(unittest.TestCase):
+    def setUp(self):
+        def clock(values):
+            rows = []
+            for op, times, ratio in values:
+                bounds = dict(cross=(ratio - .01, ratio, ratio + .01),
+                              left_self=(.99, 1, 1.01), right_self=(.99, 1, 1.01))
+                rows.append(dict(operation=op, us=times, intervals=bounds))
+            return dict(results=rows, manifest={"sha256": {"raw.csv": "a"*64}},
+                        registration=dict(registered="today", smoke=False, builds={},
+                                          host=dict(os="Darwin", kernel="27", arch="arm64",
+                                                    placement="OS-selected")))
+        self.data = dict(cpu=clock([("evp_sign", [100, 25], 4), ("ecdh_lifecycle", [1, 1], 1)]),
+                         wall=clock([("evp_sign", [101, 26], 3.885), ("ecdh_lifecycle", [1, 1], 1)]),
+                         joint={"evp_sign": "right", "ecdh_lifecycle": "within 5%"}, exclusion="")
+
+    def test_compact_columns(self):
+        from report import combined_text
+        lines = combined_text(self.data).splitlines()
+        self.assertIn(["Operation", "Left", "Right", "CPU", "Wall", "Change"],
+                      [line.split() for line in lines])
+        first = next(s for s in lines if s.startswith("EVP_PKEY_sign"))
+        last = next(s for s in lines if s.startswith("EC_KEY_generate_key + ECDH_compute_key"))
+        self.assertLessEqual(max(map(len, lines)), 80)
+        self.assertEqual(first.split()[1:], ["100.000", "25.000", "4.000x", "3.885x", "-75.0%"])
+        self.assertEqual([i for i, ch in enumerate(first) if ch == "."][:4],
+                         [i for i, ch in enumerate(last) if ch == "."])
+        self.assertTrue(last.endswith("within 5%"))
+
+    def test_compact_control(self):
+        from report import combined_text
+        self.data["wall"]["results"][0]["intervals"]["right_self"] = (.92, 1, 1.01)
+        self.data["joint"]["evp_sign"] = "control failure"
+        text = combined_text(self.data)
+        self.assertIn("control failure", next(s for s in text.splitlines() if s.startswith("EVP_PKEY_sign")))
+        self.assertNotIn("3.885", text)
+
+    def test_detail_columns(self):
+        from report import combined_text
+        lines = combined_text(self.data, verbose=True).splitlines()
+        controls = next(i for i, s in enumerate(lines) if s.startswith("Same-build"))
+        labels, cpu, wall = lines[controls:controls+3]
+        self.assertEqual([labels.index(k) + len(k) for k in ("left", "right")],
+                         [i+1 for i, ch in enumerate(cpu) if ch == "]"])
+        self.assertEqual(cpu[4:], wall[4:])
+        self.assertIn("3.885", lines[controls-1])
+        self.assertEqual(len({line for line in lines if line.startswith("us/call")}), 1)

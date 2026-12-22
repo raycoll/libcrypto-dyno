@@ -6,6 +6,15 @@ import unittest
 
 
 class AgentCli(unittest.TestCase):
+    def test_verbose_json(self):
+        result = subprocess.run(["./dyno", "replay", "--from", ".", "--verbose", "--json"],
+                                text=True, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        diagnostic = json.loads(result.stderr)
+        self.assertEqual(diagnostic["category"], "invalid_input")
+        self.assertIn("--verbose", diagnostic["error"])
+        self.assertIn("--json", diagnostic["error"])
+
     def test_short_help(self):
         text = subprocess.check_output(["./dyno","--help"], text=True)
         self.assertLessEqual(len(text.splitlines()), 24)

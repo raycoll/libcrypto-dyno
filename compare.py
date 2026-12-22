@@ -13,7 +13,7 @@ from providers import ADAPTERS
 
 from public_inputs import resolve
 from sources import git, plan, save
-from suites import timing_options, timing_request
+from suites import timing_options, timing_output, timing_request
 
 
 SIGN_EXAMPLE = "./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --wait-idle 180"
@@ -71,7 +71,8 @@ require --fetch. Static archives need matching headers.""",
                         help="use small for OPENSSL_SMALL on supported source builds")
     parser.add_argument("--jobs", type=int, default=8, help="parallel build jobs per library")
     parser.add_argument("--host", type=Path, help="Linux label file from dyno host")
-    parser.add_argument("--json", action="store_true", help="write JSON to stdout. For joint timing decisions use --api, --mode quick or --mode review")
+    timing_output(parser, "write JSON to stdout. For joint timing decisions use --bench, --api, "
+                          "--mode quick or --mode review")
 
 
 def discover_headers(archive, side):
@@ -365,7 +366,7 @@ def capture_pair(args, root, host, suite, smoke, requested, multiple):
     if multiple or args.mode or args.api or (not smoke and not args.json):
         from report import combined, combined_text
         data = combined(capture)
-        return data if args.json else combined_text(data)
+        return data if args.json else combined_text(data, verbose=args.verbose, width=args.columns)
     result = replay(capture)
     if smoke and not args.json:
         print("Check interoperability, then time on an idle host if the check passes.", file=sys.stderr)

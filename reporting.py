@@ -1,6 +1,6 @@
 """Render one set of joint decisions for people and automated callers."""
 from curves import curve_of, bench_option, curve_title
-from report import decision_line, timing_summary, timing_change
+from report import decision_line, timing_summary, timing_change, timing_table
 from measurement import change_percent, saving
 import csv
 import io
@@ -107,7 +107,7 @@ def text_report(sessions, reports, fmt):
     title = curve_title(sessions) + (" operation timings" if timed else " execution checks (no timing)")
     lines = [("## "+title if markdown else "*"+title+"*" if slack else title)]
     if timed and fmt != "ascii":
-        lines.append(f"Median thread CPU time | {report_estimator(sessions)} | decisions require CPU and wall time")
+        lines.append(f"Median thread CPU time | {report_estimator(sessions)} | CPU and wall time must agree on the change")
         if any(status in ("left", "right") for s in sessions for status in s["joint"].values()):
             lines.append("Percentages show the change in right CPU time relative to left.")
     for session, info in zip(sessions, reports, strict=True):
@@ -129,7 +129,7 @@ def text_report(sessions, reports, fmt):
             details = [f"{info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}", info["registered"], host]
             if not info["smoke"]:
                 details += [f"Median thread CPU time | {info['estimator']}",
-                            "Decisions require CPU and wall time."]
+                            "CPU and wall time must agree on the change."]
         else:
             details = [f"{info['registered']} | {info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}",host]
         if len(sessions) > 1:
@@ -142,10 +142,14 @@ def text_report(sessions, reports, fmt):
         compilers = dict.fromkeys(info[side+"_compiler"] for side in ("left","right"))
         details.extend(c for c in compilers if c)
         lines.extend(("- " if markdown else "")+line for line in details)
+        if fmt == "ascii" and len(rows) > 1 and not info["smoke"]:
+            lines.append("")
+            lines.extend(timing_table(session["cpu"], session["wall"], session["joint"]))
+            continue
         if markdown and info["smoke"]:
             lines.append("")
         if markdown and not info["smoke"]:
-            lines.extend(["", "| API | Left CPU us/call | Right CPU us/call | Paired left/right (95%) | Decision |",
+            lines.extend(["", "| Operation | Left CPU us/call | Right CPU us/call | Paired left/right (95%) | Change |",
                           "|---|---:|---:|---:|---|"])
         if slack:
             if len(rows) > 4:
@@ -170,9 +174,11 @@ def text_report(sessions, reports, fmt):
         if slack:
             lines.append("```")
     lines.extend(["","Build IDs do not establish runtime dispatch or proof coverage."])
-    lines.extend(["", "Inspect one workload with ./dyno explain ID --from CAPTURE"])
+    lines.extend(["", "Inspect one operation with ./dyno explain ID --from CAPTURE"])
     if timed:
-        lines.append("For wall times and same-build checks, run ./dyno report --from CAPTURE --format csv")
+        lines.append("Wall times and controls are in ./dyno report --from CAPTURE --format csv"
+                     if fmt == "ascii" else
+                     "For wall times and same-build checks, run ./dyno report --from CAPTURE --format csv")
     text = "\n".join(lines)
     return text.encode("ascii","backslashreplace").decode() if fmt == "ascii" else text
 

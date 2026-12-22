@@ -35,9 +35,9 @@ One Apple M5 Max run compared AWS-LC `e8f63f61` (left) with
 ```text
 EVP_PKEY_sign   within 5%
 
-us/call       left      right    paired left/right (95% interval)
-CPU         43.750     43.678    1.002 [0.992, 1.014]
-Wall        43.777     43.699    1.001 [0.990, 1.015]
+us/call    left   right  paired left/right    95% interval
+CPU      43.750  43.678              1.002  [0.992, 1.014]
+Wall     43.777  43.699              1.001  [0.990, 1.015]
 ```
 
 The same-build checks passed. Both intervals fit inside the 5% band

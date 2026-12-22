@@ -1,4 +1,6 @@
 """Display v2 paired captures. Retain the original reader entry points."""
+from textwrap import wrap
+
 from evidence import load
 from curves import curve_of
 from hostinfo import display
@@ -36,7 +38,7 @@ def identify(side):
     return label + " worker@" + side["worker_sha256"][:10]
 
 
-def report_header(report):
+def report_header(report, *, brief=False):
     reg = report["registration"]
     host = reg["host"]
     lines = [curve_of(reg).label + " | " + reg["registered"], " | ".join([
@@ -47,13 +49,17 @@ def report_header(report):
     if "thread_clock_ns" in host:
         lines.append(f"Memory {host.get('hw.memsize','unknown')} bytes | SMT set {host['smt_siblings']} | "
                      f"governor {host['governor']} | thread clock resolution {host['thread_clock_ns']} ns")
-    for side,build in reg["builds"].items():
+    for side, build in reg["builds"].items():
         lines.append(f"{side:5}  {identify(build)}")
+        if brief:
+            continue
         if build.get("origin") == "supplied":
-            lines.extend(["       Source and flags unknown", "       archive SHA-256 " + build["archive"],
-                          "       headers SHA-256 " + build["headers_sha256"]])
+            lines.extend(["       Source and flags unknown", "archive SHA-256 " + build["archive"],
+                          "headers SHA-256 " + build["headers_sha256"]])
         else:
             lines.append(f"       {build['repo']} commit {build['commit']}")
+    if brief and any(b.get("origin") == "supplied" for b in reg["builds"].values()):
+        lines.append("Source and flags unknown for supplied archives.")
     return lines
 
 
@@ -82,7 +88,7 @@ def timing_summary(decisions):
     counts = Counter(decisions)
     total = sum(counts.values())
     differences = counts.pop("left", 0) + counts.pop("right", 0)
-    parts = [f"{total} workload" + ("s" if total != 1 else "")]
+    parts = [f"{total} operation" + ("s" if total != 1 else "")]
     if differences:
         noun = "difference" if differences == 1 else "differences"
         parts.append(f"{differences} {noun} beyond 5%")
@@ -110,7 +116,72 @@ def decision_line(row, status):
     return f"{display_name(row['operation'])}   {label}"
 
 
-def combined_text(data):
+def aligned_table(header, rows, width=80):
+    """Share column edges across the header and every row, including wrapped names."""
+    full = [header, *(row for row in rows if len(row) == len(header))]
+    widths = [max(map(len, column)) for column in zip(*full, strict=True)]
+    widths[0] = max(len(row[0]) for row in (header, *rows))
+    gaps = len(header) - 1
+    # Keep time and ratio pairs together when space is tight.
+    padding = [2] * gaps
+    if sum(widths) + sum(padding) > width:
+        padding[1::2] = [1] * (gaps // 2)
+    if sum(widths) + sum(padding) > width:
+        padding = [1] * gaps
+    numbers = sum(widths[1:]) + sum(padding)
+    label = max(0, min(widths[0], width - numbers))
+    for name, *values in (header, *rows):
+        if len(values) == 1:
+            # A diagnostic replaces all measurements for this workload.
+            cells = values[0].rjust(numbers)
+        else:
+            cells = "".join(value.rjust(size + gap)
+                            for value, size, gap in zip(values, widths[1:], padding, strict=True))
+        if len(name) > label:
+            yield name
+            name = ""
+        yield name.ljust(label) + cells
+
+
+def timing_table(cpu, wall, decisions, width=80):
+    rows = []
+    for a, b in zip(cpu, wall, strict=True):
+        key = a["operation"]
+        name = "EC_KEY_generate_key + alloc/free" if key == "keygen" else display_name(key)
+        status = decisions[key]
+        if status not in ("left", "right", "within 5%"):
+            rows.append((name, status))
+            continue
+        left, right = a["us"]
+        ratio = a["intervals"]["cross"][1]
+        elapsed = b["intervals"]["cross"][1]
+        change = change_percent(status, ratio)
+        decision = status if change is None else f"{change:+.1f}%"
+        rows.append((name, f"{left:.3f}", f"{right:.3f}", f"{ratio:.3f}x", f"{elapsed:.3f}x", decision))
+    yield from wrap("CPU us/call | paired left/right | right CPU change vs left", width)
+    yield from aligned_table(("Operation", "Left", "Right", "CPU", "Wall", "Change"), rows, width)
+
+
+def timing_details(a, b, width, time_width):
+    times, controls = [], []
+    passed = True
+    for clock, row in (("CPU", a), ("Wall", b)):
+        left, right = row["us"]
+        lo, mid, hi = row["intervals"]["cross"]
+        times.append((clock, f"{left:{time_width}.3f}", f"{right:{time_width}.3f}",
+                      f"{mid:.3f}", f"[{lo:.3f}, {hi:.3f}]"))
+        checks = []
+        for key in ("left_self", "right_self"):
+            lo, _, hi = row["intervals"][key]
+            passed &= 1 / CONTROL <= lo and hi <= CONTROL
+            checks.append(f"[{lo:.4f}, {hi:.4f}]")
+        controls.append((clock, *checks))
+    yield from aligned_table(("us/call", "left", "right", "paired left/right", "95% interval"), times, width)
+    check = "pass" if passed else "FAIL"
+    yield from aligned_table((f"Same-build (95%) {check}", "left", "right"), controls, width)
+
+
+def combined_text(data, *, verbose=False, width=80):
     cpu = data["cpu"]
     reg = cpu["registration"]
     if reg["smoke"]:
@@ -123,33 +194,33 @@ def combined_text(data):
         heading = decision_line(rows[0], data["joint"][rows[0]["operation"]])
     else:
         heading = timing_summary(data["joint"].values())
-    lines = [heading, *report_header(cpu),
-             "raw.csv SHA-256 " + cpu["manifest"]["sha256"]["raw.csv"]]
+    compact = not single and not verbose
+    lines = [heading, *report_header(cpu, brief=not verbose)]
+    digest = cpu["manifest"]["sha256"]["raw.csv"]
+    if not verbose:
+        lines.append("raw.csv SHA-256 prefix " + digest[:12])
+    else:
+        lines.append("raw.csv SHA-256 " + digest)
     if "rounds" in reg:
         lines.append(f"{reg['rounds']} rounds in one session")
+    lines = [line for text in lines for line in wrap(text, width, break_on_hyphens=False)]
+    if compact:
+        lines.append("")
+        lines.extend(timing_table(rows, data["wall"]["results"], data["joint"], width))
+        lines.append("")
+        lines.extend(wrap("Use --verbose for intervals, controls and full build IDs.", width))
+        return "\n".join(lines)
     if any(status in ("left", "right") for status in data["joint"].values()):
-        lines.append("CPU change is relative to the left build. Both clocks must agree.")
+        lines.extend(wrap("CPU change is relative to the left build. Both clocks must agree.", width))
 
-    for a, b in zip(rows, data["wall"]["results"], strict=True):
+    wall = data["wall"]["results"]
+    time_width = max((len(f"{us:.3f}") for row in rows + wall for us in row["us"]), default=0)
+    for a, b in zip(rows, wall, strict=True):
         status = data["joint"][a["operation"]]
         lines.append("")
         if not single:
-            lines.append(decision_line(a, status))
+            lines.extend(wrap(decision_line(a, status), width, break_on_hyphens=False))
         if status == "clock disagreement":
             lines.append(f"CPU {diagnostic(a['verdict'])} | Wall {diagnostic(b['verdict'])}")
-        lines.append("us/call       left      right    paired left/right (95% interval)")
-        for clock, row in (("CPU", a), ("Wall", b)):
-            left, right = row["us"]
-            lo, mid, hi = row["intervals"]["cross"]
-            lines.append(f"{clock:4} {left:13.3f} {right:10.3f}    {mid:.3f} [{lo:.3f}, {hi:.3f}]")
-        passed = all(1 / CONTROL <= row["intervals"][key][0] and row["intervals"][key][2] <= CONTROL
-                     for row in (a, b) for key in ("left_self", "right_self"))
-        check = "pass" if passed else "FAIL"
-        lines.append(f"Same-build (95%) {check}       left                right")
-        for clock, row in (("CPU", a), ("Wall", b)):
-            checks = []
-            for key in ("left_self", "right_self"):
-                lo, _, hi = row["intervals"][key]
-                checks.append(f"[{lo:.4f}, {hi:.4f}]")
-            lines.append(f"{clock:4}                 " + "    ".join(checks))
+        lines.extend(timing_details(a, b, width, time_width))
     return "\n".join(lines)

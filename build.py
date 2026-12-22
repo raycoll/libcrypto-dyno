@@ -234,6 +234,8 @@ def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None,
             command.extend(["--host", str(options.host.resolve())])
         if options.json:
             command.append("--json")
+        elif getattr(options, "verbose", False):
+            command.append("--verbose")
         cause = HostBusy("interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc))
         cause.command = command
         cause.capture = output if output.exists() else None

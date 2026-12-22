@@ -81,6 +81,32 @@ several calls. On its own, `--api` selects quick timing on P-384.
 For a single build, `./dyno run ../before --api EVP_PKEY_sign` measures
 the build against itself.
 
+## Read a timing table
+
+`compare`, `run` and `replay` list each timed operation. An operation
+can be a single call, a variant such as `EC_POINT_mul kG`, or a sequence
+such as key generation followed by ECDH.
+
+- **Left** and **Right** show median thread CPU time in microseconds per call.
+- **CPU** and **Wall** show paired left/right ratios. A ratio of 2 means
+  the right build took half the time.
+- **Change** shows the difference in CPU time on the right relative to
+  the left. A negative percentage means the right build took less time.
+
+If the result is uncertain, a control fails, the clocks disagree or the
+session is excluded, the row gives the reason in place of the timings.
+`report --format ascii` uses the same table for multiple operations.
+
+Use `--verbose` to see each operation's timings, 95% intervals, same-build
+checks and full build IDs. Single-operation runs already show the intervals
+and checks. To expand a saved run without timing it again, run
+
+```sh
+./dyno replay --from runs/timing --verbose
+```
+
+For scripts, use `--json`. Use `replay --timer both --json` for joint decisions.
+
 ## Check once and reuse the builds
 
 ```sh

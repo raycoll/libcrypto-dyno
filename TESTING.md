@@ -6,6 +6,15 @@ Run the automated checks from the repository root with Python 3.11+ and Git.
 bash ci/check.sh
 ```
 
+## Check ASCII alignment
+
+Replay a multi-workload capture at 80 columns, then repeat with
+`--verbose` and `--timer both --json`. The default should line up the
+left and right times and both ratios. Compare the detailed intervals with
+the JSON. Check a capture with a failed control. The default must show
+the reason and leave out the affected ratio. Check a single workload and
+an execution-only capture too.
+
 ## Check both benchmarks
 
 ```sh

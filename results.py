@@ -93,7 +93,7 @@ def render(args):
         return json.dumps({"sessions":sessions}, indent=2)
     lines = [] if len(sessions) == 1 else [f"{curve_title(sessions)} | {len(sessions)} distinct captures in {root} | read each separately"]
     if args.api and any(not s["smoke"] for s in sessions):
-        lines.append("Decisions require CPU and wall time.")
+        lines.append("CPU and wall time must agree on the change.")
     for session in sessions:
         host = session["host"]
         path = session["paths"][0]

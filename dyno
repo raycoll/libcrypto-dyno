@@ -27,7 +27,7 @@ def parse(argv):
     import compare
     import reporting
     from curves import CURVES, bench_option, parse_bench
-    from suites import timing_options
+    from suites import timing_options, timing_output
 
     if argv in (["--help"], ["-h"]):
         print(f"""Dyno | Time P-384 and P-521 calls across libcrypto builds
@@ -133,7 +133,7 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     p.add_argument("--estimator", choices=(ESTIMATOR, LEGACY), default=ESTIMATOR,
                    help="paired-v3 (default) resamples the same rounds across arms. legacy-v2 reproduces older results")
     p.add_argument("--from", dest="folder", type=Path, required=True)
-    p.add_argument("--json", action="store_true")
+    timing_output(p, "write JSON to stdout. Add --timer both for joint decisions")
     p.add_argument("--timer", choices=["cpu", "wall", "both"],
                    help="text defaults to both clocks. --json alone gives CPU diagnostics. Use --timer both for decisions")
     p = sub.add_parser("doctor", help="check source build prerequisites",
@@ -165,9 +165,8 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
         p.add_argument("--output", type=Path, required=op == "build", help="new output directory")
         p.add_argument("--jobs", type=int, default=8, help="parallel build jobs per library (default 8)")
         if op == "run":
-            p.add_argument("--json", action="store_true",
-                           help="write JSON to stdout. --lock alone checks execution only. "
-                                "For timed --lock runs with --suite, replay with --timer both for decisions")
+            timing_output(p, "write JSON to stdout. --lock alone checks execution only. "
+                             "For timed --lock runs with --suite, replay with --timer both for decisions")
             timing_options(p)
             p.add_argument("--smoke", action="store_true", help="check execution without timing. Omit --mode when using --smoke")
             p.add_argument("--build-dir", type=Path, help="dyno build directory with build.json and both workers")
@@ -196,6 +195,9 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     if not argv:
         cli.error("Choose a command. Run ./dyno --help for examples.")
     args = cli.parse_args(argv)
+    if args.action in ("compare", "run", "replay"):
+        import shutil
+        args.columns = min(80, shutil.get_terminal_size().columns) if sys.stdout.isatty() else 80
     if args.action == "explain" and args.api and parse_bench(args.api) in CURVES:
         if args.bench:
             cli.error("Choose one benchmark per command.")
@@ -315,7 +317,8 @@ def execute(args):
             if args.pair is not None or args.api or args.mode or not args.json:
                 from report import combined, combined_text
                 result = combined(args.output)
-                deliver(json.dumps(result, indent=2) if args.json else combined_text(result), args.action)
+                deliver(json.dumps(result, indent=2) if args.json else combined_text(
+                    result, verbose=args.verbose, width=args.columns), args.action)
             report = replay(args.output)
             if args.json:
                 warn_single(report)
@@ -326,7 +329,8 @@ def execute(args):
             if timer == "both":
                 from report import combined, combined_text
                 result = combined(args.folder, estimator=args.estimator)
-                deliver(json.dumps(result, indent=2) if args.json else combined_text(result), args.action)
+                deliver(json.dumps(result, indent=2) if args.json else combined_text(
+                    result, verbose=args.verbose, width=args.columns), args.action)
             report = replay(args.folder, timer, estimator=args.estimator)
             if args.json:
                 warn_single(report)

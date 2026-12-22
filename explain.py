@@ -101,7 +101,7 @@ def explain(args):
         if reg["smoke"]:
             lines.append("Execution check only | no timing")
             continue
-        lines.append(f"Decision  {status}")
+        lines.append(f"Change  {status}")
         lines.append(f"Batch  {row['cycles']} cycles, 15 fixtures, "
                      f"{row['warmup_calls_per_batch']:,} warm-up and {row['timed_calls_per_batch']:,} timed calls")
         for clock in ("cpu", "wall"):

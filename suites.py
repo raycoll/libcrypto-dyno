@@ -59,6 +59,13 @@ def in_suite(spec, suite):
     return not suite or spec["tier"] == suite
 
 
+def timing_output(parser, json_help):
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help=json_help)
+    output.add_argument("--verbose", action="store_true",
+                        help="expand the timing table with intervals, same-build checks and full build IDs")
+
+
 def timing_options(parser):
     parser.add_argument("--events", type=Path, metavar="FILE",
                         help="write v1 JSON Lines progress to a fresh local file")

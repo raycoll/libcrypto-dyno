@@ -80,7 +80,7 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
              f'<header id="top"><div class="tag">Libcrypto · {esc(report_estimator(sessions))}</div><h1>{title}</h1>',
              '</header>',
              '<p>'
-             'Select a decision to see same-build checks and rates. Session links show the raw sample digest.</p>',
+             'Select a result to see same-build checks and rates. Session links show the raw sample digest.</p>',
              '<details><summary>How to read the intervals</summary>'
              '<p>Ratios below one mean less time on the left. CPU changes use the left build as the reference. '
              'The plot shows the paired CPU ratio and 95% interval on a log scale.</p>'
@@ -88,7 +88,7 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
              'All four same-build intervals must stay within 1/1.02 to 1.02. Skip excluded sessions. Compare matching build profiles.</p>'
              '<p>Intervals use 10,000 two-round block resamples over 24 rounds. '
              'Each comparison stands alone, without a multiple-testing correction.</p></details>',
-             '<h2>Decisions</h2>',
+             '<h2>Results</h2>',
              *(f'<p><a href="#S{i}">S{i}</a> · {esc(summary(s))}</p>' for i,s in enumerate(sessions,1)),
              '<h2>Builds</h2>']
     for label, b in builds.values():
@@ -108,7 +108,7 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
     order = display_order(OPERATIONS, suite)
     ordered = sorted(groups, key=lambda key: (order.index(key[0]), key[1]))
     if len(ordered) > 1:
-        lines.append('<nav aria-label="Workloads">'+"".join(
+        lines.append('<nav aria-label="Operations">'+"".join(
             f'<a href="#op{i}">{CURVES[name].label} {esc(display_name(op))}</a>' for i,(op,_,name) in enumerate(ordered))+"</nav>")
     for i, (op,machine,name) in enumerate(ordered):
         group = groups[op,machine,name]
@@ -118,7 +118,7 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
                   f'<p>{esc(timing_boundary(op, CURVES[name]))}</p>',
                   '<p class="scroll-hint">Scroll right for intervals and same-build checks.</p>',
                   f'<div class="scroll" tabindex="0" role="region" aria-label="Timing and checks"><table><thead><tr><th>Session · left / right</th><th>µs/call · left/right<small>CPU then wall</small></th>'
-                  f'<th>1/{scale} · 1 · {scale}</th><th>Paired left/right (95%)<small>CPU then wall</small></th><th>Joint decision &amp; checks</th></tr></thead><tbody>']
+                  f'<th>1/{scale} · 1 · {scale}</th><th>Paired left/right (95%)<small>CPU then wall</small></th><th>Change &amp; checks</th></tr></thead><tbody>']
         lines.extend(comparison(*row,extent) for row in group)
         lines.append('</tbody></table></div><a class="back" href="#top">Back to top</a></article>')
     lines += ['<section><h2>Recorded sessions</h2>',*receipts,'</section></body></html>']
