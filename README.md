@@ -1,8 +1,8 @@
-# P-384 Dyno
+# libcrypto-dyno
 
-Time a P-384 or P-521 call in two builds of libcrypto.
-Dyno checks each build against itself to detect noise and saves
-the samples for offline replay.
+Compare the performance of cryptographic operations across two builds
+of libcrypto. Dyno checks each build against itself to detect noise
+and saves the samples for offline replay.
 
 [Static libraries](docs/cli.md#bring-your-own-libcryptoa) · [Patches and s2n-bignum](docs/cli.md#compare-a-dependency-or-patch) · [Other calls](docs/cli.md#choose-a-call)
 

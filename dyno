@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 import progress
 
+PROJECT = "libcrypto-dyno"
+
 utilities = {
     "host": ("hostinfo.py", "show hardware and operating system"),
     "vectors": ("vectors.py", "generate deterministic benchmark inputs"),
@@ -19,7 +21,7 @@ class Version(argparse.Action):
             version = Path(__file__).resolve().with_name("VERSION").read_text().strip()
         except OSError as exc:
             parser.error(f"Cannot read VERSION: {exc}")
-        print("p384-dyno " + version)
+        print(f"{PROJECT} {version}")
         parser.exit()
 
 
@@ -30,7 +32,7 @@ def parse(argv):
     from suites import timing_options, timing_output
 
     if argv in (["--help"], ["-h"]):
-        print(f"""Dyno | Time P-384 and P-521 calls across libcrypto builds
+        print(f"""{PROJECT} | Time P-384 and P-521 calls across libcrypto builds
 
   ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --preview
   {compare.SIGN_EXAMPLE}

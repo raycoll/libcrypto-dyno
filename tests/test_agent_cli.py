@@ -15,6 +15,11 @@ class AgentCli(unittest.TestCase):
         self.assertIn("--verbose", diagnostic["error"])
         self.assertIn("--json", diagnostic["error"])
 
+    def test_project_version(self):
+        version = Path("VERSION").read_text().strip()
+        output = subprocess.check_output(["./dyno", "--version"], text=True)
+        self.assertEqual(output, f"libcrypto-dyno {version}\n")
+
     def test_short_help(self):
         text = subprocess.check_output(["./dyno","--help"], text=True)
         self.assertLessEqual(len(text.splitlines()), 24)

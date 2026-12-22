@@ -198,6 +198,7 @@ structured inputs and outputs.
 
 ## Avoid overlapping runs
 
-Dyno locks `~/.p384-dyno-measurement.lock` while measuring. To share
-a lock with other benchmark tools, set `P384_DYNO_MEASUREMENT_LOCK`
-to the same absolute file path for each run.
+Dyno uses `~/.p384-dyno-measurement.lock` for both curves so older
+and newer versions can detect overlapping runs. To share a lock with
+other benchmark tools, set `P384_DYNO_MEASUREMENT_LOCK` to the same
+absolute file path for each run.
