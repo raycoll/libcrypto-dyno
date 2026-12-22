@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "P-384 dyno v2 result",
+  "title": "Dyno v2 result",
   "type": "object",
   "properties": {
     "registration": {
       "type": "object",
       "properties": {
+        "curve": {"enum": ["p384", "p521"]},
         "version": {
           "const": 2
         },
@@ -229,6 +230,7 @@
     "build": {
       "type": "object",
       "properties": {
+        "curve": {"enum": ["p384", "p521"]},
         "repo": {
           "enum": [
             "aws-lc",

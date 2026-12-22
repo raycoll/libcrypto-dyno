@@ -1,4 +1,5 @@
 """Render one set of joint decisions for people and automated callers."""
+from curves import curve_of, bench_option, curve_title
 from report import decision_line, timing_summary, timing_change
 from measurement import change_percent, saving
 import csv
@@ -22,6 +23,7 @@ def arguments(sub):
         description="Print an ASCII report by default. Bundles include every workload in each session. "
                     "Select sessions with --from DIR and omit --api for bundles.")
     p.set_defaults(action="report")
+    bench_option(p, filtering=True)
     p.add_argument("--from", dest="folder", required=True, type=Path)
     p.add_argument("--format", choices=("ascii", "markdown", "github", "slack", "csv", "json", "html", "bundle"),
                    default="ascii")
@@ -35,7 +37,7 @@ def observations(session):
         op = cpu["operation"]
         decision = session["joint"][op]
         row = dict(operation=op, api=cpu["api"], decision=decision,
-                   cpu_saved_percent=None, cpu_change_percent=None, boundary=timing_boundary(op))
+                   cpu_saved_percent=None, cpu_change_percent=None, boundary=timing_boundary(op, curve_of(session)))
         if not session["smoke"]:
             row["cpu_change_percent"] = change_percent(decision, cpu["intervals"]["cross"][1])
             row["cpu_saved_percent"] = saving(decision, cpu["intervals"]["cross"][1])
@@ -50,7 +52,7 @@ def observations(session):
 def describe(session):
     host = session["host"]
     info = {k:session[k] for k in ("raw_sha256","registered","suite","smoke","exclusion","peak_load")}
-    info.update(estimator=session["estimator"], cpu=display(host), arch=host["arch"], os=host["os"],
+    info.update(curve=curve_of(session).name, estimator=session["estimator"], cpu=display(host), arch=host["arch"], os=host["os"],
                 kernel=host.get("kernel"), logical=host.get("logical"),
                 memory_bytes=host.get("hw.memsize"), placement=host.get("placement"))
     for side in ("left","right"):
@@ -102,7 +104,7 @@ def text_report(sessions, reports, fmt):
     markdown = fmt in ("markdown", "github")
     slack = fmt == "slack"
     timed = any(not session["smoke"] for session in sessions)
-    title = "P-384 operation timings" if timed else "P-384 execution checks (no timing)"
+    title = curve_title(sessions) + (" operation timings" if timed else " execution checks (no timing)")
     lines = [("## "+title if markdown else "*"+title+"*" if slack else title)]
     if timed and fmt != "ascii":
         lines.append(f"Median thread CPU time | {report_estimator(sessions)} | decisions require CPU and wall time")
@@ -130,6 +132,8 @@ def text_report(sessions, reports, fmt):
                             "Decisions require CPU and wall time."]
         else:
             details = [f"{info['registered']} | {info['suite']} | raw.csv SHA-256 prefix {info['raw_sha256'][:12]}",host]
+        if len(sessions) > 1:
+            details[0] = curve_of(session).label + " | " + details[0]
         if info["peak_load"] is not None:
             details.append(f"Peak one-minute load {info['peak_load']:.2f}")
         for side in ("left","right"):
@@ -185,17 +189,17 @@ def render(sessions, fmt):
     return text_report(sessions, reports, fmt)
 
 
-def bundle(folder, output):
+def bundle(folder, output, curve_filter=None):
     from share import export
     # Construct reports solely from sanitized exports, never the private source tree.
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         root = Path(work)
-        sources = discover(folder, None, None)
+        sources = discover(folder, None, None, curve_filter=curve_filter)
         for index, source in enumerate(sources, 1):
             export(Path(source["paths"][0]), root/"sessions"/f"session-{index:04}")
         sessions = discover(root/"sessions", None, None, estimates=True)
         for original, public in zip(sources, sessions, strict=True):
-            for key in ("estimator", "raw_sha256", "exclusion", "peak_load", "registered", "operations"):
+            for key in ("curve", "estimator", "raw_sha256", "exclusion", "peak_load", "registered", "operations"):
                 if original[key] != public[key]:
                     raise ValueError("Export changed " + key)
         formats = {"ascii":"txt", "markdown":"md", "csv":"csv", "json":"json"}
@@ -205,7 +209,7 @@ def bundle(folder, output):
             (root/("report."+ext)).write_text(render(sessions, fmt).rstrip("\n")+"\n", encoding="utf-8")
         version = Path(__file__).with_name("VERSION").read_text().strip()
         (root/"README.txt").write_text(
-            f"P-384 evidence | reader {version} | local review only\n"
+            f"{curve_title(sessions)} evidence | reader {version} | local review only\n"
             "Inspect host fields, commit visibility and distribution rights before sharing.\n"
             "Verify the ZIP digest independently. After extracting, check SHA256SUMS.\n"
             "Use the listed reader version with paired-v3. From its root run\n"
@@ -233,10 +237,10 @@ def run(args):
     if args.format == "bundle":
         if not args.public or not args.output or args.api is not None:
             raise QueryError("Use --format bundle --public --output FILE with complete sessions. Every workload in each selected session is included. Narrow --from instead of --api.")
-        return bundle(args.folder, args.output)
+        return bundle(args.folder, args.output, args.bench)
     if args.public:
         raise QueryError("Remove --public for a report, or use --format bundle --public --output FILE for a local ZIP.")
-    sessions = discover(args.folder, args.api, None, estimates=True)
+    sessions = discover(args.folder, args.api, None, estimates=True, curve_filter=args.bench)
     text = render(sessions, args.format).rstrip("\n")+"\n"
     if args.output:
         with args.output.open("x",encoding="utf-8",newline="") as stream:

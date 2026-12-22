@@ -9,7 +9,7 @@ import progress
 
 utilities = {
     "host": ("hostinfo.py", "show hardware and operating system"),
-    "vectors": ("vectors.py", "generate deterministic P-384 benchmark inputs"),
+    "vectors": ("vectors.py", "generate deterministic benchmark inputs"),
 }
 
 
@@ -26,18 +26,20 @@ class Version(argparse.Action):
 def parse(argv):
     import compare
     import reporting
+    from curves import CURVES, bench_option, parse_bench
     from suites import timing_options
 
     if argv in (["--help"], ["-h"]):
-        print(f"""P-384 Dyno | Time libcrypto calls across builds and revisions
+        print(f"""Dyno | Time P-384 and P-521 calls across libcrypto builds
 
   ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --preview
   {compare.SIGN_EXAMPLE}
 
-Preview checks inputs without building. The second command times signing.
+Preview checks inputs without building. P-384 is the default.
+Use --bench p521 for P-521 or ./dyno explain p521 to list its calls.
 
   compare    Check builds or time selected calls
-  explain    Show what a call includes
+  explain    List benchmark calls or inspect one call
   run        Time one build or reuse a saved pair
   results    Browse saved comparisons
   report     Create a report or evidence bundle
@@ -69,10 +71,10 @@ See docs/cli.md for examples.""")
 
     cli = Parser(
         prog="./dyno",
-        description="""P-384 operation timings | local builds, revisions and archives
+        description="""P-384 and P-521 operation timings | local builds, revisions and archives
 Preview a local checkout
   ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --preview
-  ./dyno explain --suite core
+  ./dyno explain p521
 
 Inspect saved runs
   ./dyno results EVP_PKEY_sign
@@ -86,10 +88,12 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     compare.arguments(sub)
     reporting.arguments(sub)
     p = sub.add_parser("explain", help="list workloads or explain a timed public API",
-        description="List P-384 workloads or inspect an API and its recorded evidence.",
+        description="List P-384 or P-521 workloads or inspect an API and its recorded evidence.",
         epilog="Example: ./dyno explain EVP_PKEY_sign --from runs/measured")
     p.set_defaults(action="explain")
-    p.add_argument("api", nargs="?", help="operation ID or exact public C name, for example EC_POINT_mul")
+    bench_option(p)
+    p.add_argument("api", nargs="?", metavar="BENCH_OR_API",
+                   help="benchmark ID, workload ID or public C name, e.g. p521 or EC_POINT_mul")
     p.add_argument("--from", dest="folder", type=Path, help="offline capture or exported share")
     p.add_argument("--suite", choices=["libcrypto", "review", "core", "extended", "specialized", "provider"],
                    help="filter the catalog. A listed call may be absent from the selected capture")
@@ -97,6 +101,7 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     p = sub.add_parser("results", help="browse saved comparisons by C name or workload ID",
         description="List saved sessions. Add a C name or workload ID to inspect results. Execution checks have no timings.")
     p.set_defaults(action="results")
+    bench_option(p, filtering=True)
     p.add_argument("api", nargs="?", help="workload ID or public C name")
     p.add_argument("--from", dest="folder", type=Path, help="search folder (default: ./runs)")
     p.add_argument("--suite", choices=["libcrypto", "review", "core", "extended", "specialized", "provider"],
@@ -140,11 +145,12 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
         p.set_defaults(action=op)
         p.add_argument("--offline", action="store_true", help="use local sources")
         if op == "run":
+            bench_option(p)
             p.usage = ("%(prog)s PATH [options]\n"
                        "       %(prog)s --pair DIR --output DIR [options]\n"
                        "       %(prog)s --lock FILE --output DIR [--build-dir DIR] [options]")
             p.description = ("PATH times a build against itself by default. With --pair or --lock, "
-                             "the default is a smoke check. Add --api NAME for quick timing.")
+                             "the default is a smoke check. Add --bench or --api for quick timing.")
             inputs = p.add_mutually_exclusive_group()
             inputs.add_argument("source", nargs="?", metavar="PATH",
                                 help="measure one local checkout or archive against itself")
@@ -190,6 +196,14 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     if not argv:
         cli.error("Choose a command. Run ./dyno --help for examples.")
     args = cli.parse_args(argv)
+    if args.action == "explain" and args.api and parse_bench(args.api) in CURVES:
+        if args.bench:
+            cli.error("Choose one benchmark per command.")
+        args.bench, args.api = parse_bench(args.api), None
+    if args.action in ("compare", "run") and args.bench:
+        # Only an explicit benchmark requests timing. Saved pairs also carry a curve.
+        if not (args.mode or args.suite or getattr(args, "smoke", False) or getattr(args, "capabilities", False)):
+            args.mode = "quick"
     if args.action == "run":
         if args.source is not None:
             if not args.source or args.build_dir or (args.preview and args.output):
@@ -291,8 +305,10 @@ def execute(args):
                     raise ValueError("--pair already selects its build. Remove --build-dir.")
                 args.lock = args.pair / "lock.json"
                 args.build_dir = args.pair / "build"
+            from curves import check_selection
+            curve = check_selection(args.bench, json.loads(args.lock.read_bytes()))
             note = validate(json.loads(args.host.read_bytes())) if args.host else None
-            suite, smoke, requested = timing_request(args)
+            suite, smoke, requested = timing_request(args, curve=curve)
             progress.emit("measuring", output=str(args.output))
             measure(args.lock, args.output, args.build_dir, smoke, args.jobs, suite,
                     study_host=note, requested=requested, options=args)

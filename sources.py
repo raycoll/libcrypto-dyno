@@ -45,7 +45,9 @@ def reject_unknown(obj, allowed, location):
 
 def validate(spec, supplied=None):
     from providers import ADAPTERS
-    reject_unknown(spec, {"name", "schema_version", "profile", "sources", "left", "right"}, "spec")
+    from curves import curve_of
+    reject_unknown(spec, {"curve", "name", "schema_version", "profile", "sources", "left", "right"}, "spec")
+    curve_of(spec)
     if spec["schema_version"] != 2 or spec["profile"] not in ("default", "small"):
         raise ValueError("Expected schema_version 2 and profile default or small")
     for side in ("left", "right"):

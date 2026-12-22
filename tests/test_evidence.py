@@ -102,6 +102,34 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "registry"):
                 replay(self.root)
 
+    def test_curve_export(self):
+        from curves import P521
+        from share import export
+        from suites import registry_digest
+        import subprocess
+
+        self.reg.update(host=dict(os="Darwin", arch="arm64"), registered="2026-12-15T00:00:00Z")
+        self.write()
+        folder = self.root/"exports"
+        export(self.root, folder/"old")
+        self.rows[0][-3] += 1  # Distinct raw samples, as in two separate sessions.
+        self.reg.update(curve="p521", registry_sha256=registry_digest(P521),
+                        fixture_sha256=P521.corpus)
+        for build in self.reg["builds"].values():
+            build["curve"] = "p521"
+        self.write()
+        export(self.root, folder/"new")
+        data = subprocess.check_output(["./dyno", "results", "--from", folder,
+                                        "--bench", "p521", "--json"])
+        self.assertEqual([s["paths"] for s in json.loads(data)["sessions"]],
+                         [[str(folder/"new")]])
+
+    def test_curve_replay(self):
+        self.reg["curve"] = "p521"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "curve|[Ff]ixture"):
+            replay(self.root)
+
     def test_unknown_fixture(self):
         from unittest.mock import patch
         self.reg["fixture_sha256"] = "f"*64

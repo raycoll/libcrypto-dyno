@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from curves import CURVES, P384, P521, pair_curve
 
 REGISTRY = Path(__file__).with_name("operations.json")
 _registry = REGISTRY.read_bytes()
@@ -17,8 +18,31 @@ EXTRA.update(key_check_public=1024, decode_uncompressed=1024, encode_uncompresse
              marshal_public=512, marshal_private=512, parse_public=512)
 
 
-def timing_boundary(key):
-    return OPERATIONS[key]["boundary"]
+# Keep the original registry bytes stable for P-384 replay. A null override
+# omits a curve-specific adapter, e.g. the fixed RFC 9380 P-384 vectors.
+def p521_catalog():
+    overrides = json.loads(REGISTRY.with_name("operations-p521.json").read_bytes())
+    if overrides.keys() - OPERATIONS.keys():
+        raise ValueError("Unknown P-521 operation override")
+    return {key: {**row, **overrides.get(key, {})} for key, row in OPERATIONS.items()
+            if overrides.get(key, {}) is not None}
+
+
+P521_OPERATIONS = p521_catalog()
+P521_REGISTRY = hashlib.sha256(json.dumps(list(P521_OPERATIONS.values()),
+                                           sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def catalog(curve):
+    return P521_OPERATIONS if curve == P521 else OPERATIONS
+
+
+def registry_digest(curve):
+    return P521_REGISTRY if curve == P521 else REGISTRY_SHA256
+
+
+def timing_boundary(key, curve=P384):
+    return catalog(curve)[key]["boundary"]
 
 
 def display_order(keys, suite):
@@ -50,7 +74,7 @@ def timing_options(parser):
                         help="C name or workload ID. Repeat to combine. Defaults to quick timing. Compatible suites: smoke, libcrypto, review")
 
 
-def timing_request(args):
+def timing_request(args, *, curve=None):
     if args.wait_idle < 0:
         raise ValueError("--wait-idle must be nonnegative")
     mode = args.mode
@@ -66,35 +90,38 @@ def timing_request(args):
         suite = "core"
     smoke = (getattr(args, "smoke", False) or mode == "smoke" or args.suite == "smoke"
              or not (args.api or mode or args.suite))
-    return suite, smoke, selection(args.api, suite)
+    curve = curve or CURVES[getattr(args, "bench", None) or "p384"]
+    return suite, smoke, selection(args.api, suite, curve)
 
 
-def selection(names, suite):
+def selection(names, suite, curve=P384):
     if not names:
         return None
     if suite not in ("libcrypto", "review"):
         raise ValueError(f"Replace --suite {suite} with --mode quick to time selected APIs, "
                          f"or remove --api to run the {suite} suite.")
     selected = set()
+    operations = catalog(curve)
     for name in names:
-        ids = [k for k, spec in OPERATIONS.items()
-               if name and in_suite(spec, suite) and matches(k, name)]
+        ids = [k for k, spec in operations.items()
+               if name and in_suite(spec, suite) and matches(k, name, curve)]
         if not ids:
-            raise ValueError(f"Unknown shared API {name!r}. Use ./dyno explain --suite libcrypto")
+            raise ValueError(f"Unknown shared API {name!r}. Use ./dyno explain {curve.name}")
         # Prefer standalone API timings to composite workloads that also call it.
-        direct = [k for k in ids if len(OPERATIONS[k]["calls"]) == 1]
+        direct = [k for k in ids if len(operations[k]["calls"]) == 1]
         selected.update(direct or ids)
     return sorted(selected)
 
 
 def workload_cycles(suite, builds, smoke, requested=None):
+    operations = catalog(pair_curve(builds))
     if requested is not None and suite not in ("libcrypto", "review"):
         raise ValueError("API selection requires the shared workload suite")
 
     if suite in ("libcrypto", "review"):
         selected = CORE.copy()
         for name, count in EXTRA.items():
-            if in_suite(OPERATIONS[name], suite) and all(
+            if name in operations and in_suite(operations[name], suite) and all(
                     builds[side]["probes"].get(name) == "supported" for side in ("left", "right")):
                 selected[name] = count
         if requested is not None:
@@ -117,7 +144,9 @@ def workload_cycles(suite, builds, smoke, requested=None):
     elif suite in ("extended", "specialized", "provider"):
         selected = {}
         for name, count in EXTRA.items():
-            row = OPERATIONS[name]
+            if name not in operations:
+                continue
+            row = operations[name]
             if row["tier"] != suite:
                 continue
             if all(row["scope"] in ("both", builds[k]["repo"]) and
@@ -159,6 +188,6 @@ def display_name(key):
     return public_name(key)
 
 
-def matches(key, query):
-    names = [key, public_name(key), *OPERATIONS[key]["calls"]]
+def matches(key, query, curve=P384):
+    names = [key, public_name(key), *catalog(curve)[key]["calls"]]
     return not query or query.removesuffix("()").casefold() in {name.casefold() for name in names}

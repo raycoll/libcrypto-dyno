@@ -7,7 +7,8 @@ import shlex
 from suites import matches, display_name
 from hostinfo import display
 from report import combined, dependency, identify, timing_change
-from suites import in_suite, OPERATIONS
+from suites import in_suite, catalog
+from curves import CURVES, curve_of, curve_title
 
 
 class QueryError(ValueError):
@@ -33,8 +34,9 @@ def identity(build):
     return tuple(build.get(k) for k in fields) + (dependency(build),)
 
 
-def discover(root, api, suite, *, estimates=False, allow_empty=False):
-    selected = {k for k,v in OPERATIONS.items() if in_suite(v, suite) and matches(k, api)}
+def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filter=None):
+    selected = {k for curve in CURVES.values() for k,v in catalog(curve).items()
+                if in_suite(v, suite) and matches(k, api, curve)}
     if not selected:
         scope = f" in suite {suite}" if suite else ""
         raise QueryError(f"Unknown workload {api!r}{scope}. Run ./dyno explain to list names.")
@@ -48,12 +50,15 @@ def discover(root, api, suite, *, estimates=False, allow_empty=False):
             raise ValueError(f"Cannot verify {folder}: {exc}") from exc
         cpu = data["cpu"]
         reg = cpu["registration"]
-        keys = sorted(selected.intersection(reg["cycles"]))
+        curve = curve_of(reg)
         verified = True
+        if curve_filter and curve.name != curve_filter:
+            continue
+        keys = sorted(k for k in selected.intersection(reg["cycles"]) if matches(k, api, curve))
         if not keys:
             continue
         raw = cpu["manifest"]["sha256"]["raw.csv"]
-        record = dict(estimator=cpu["estimator"], paths=[str(folder)], raw_sha256=raw, registered=reg["registered"],
+        record = dict(curve=curve.name, estimator=cpu["estimator"], paths=[str(folder)], raw_sha256=raw, registered=reg["registered"],
                       host=reg["host"], suite=reg.get("suite","core"), smoke=reg["smoke"],
                       builds=reg["builds"], operations=keys, exclusion=data["exclusion"],
                       peak_load=data["peak_load"], joint=data["joint"], cpu=cpu["results"], wall=data["wall"]["results"])
@@ -61,7 +66,7 @@ def discover(root, api, suite, *, estimates=False, allow_empty=False):
         if previous is None:
             sessions[raw] = record
             continue
-        fields = ("registered", "suite", "smoke", "operations", "exclusion", "joint")
+        fields = ("curve", "registered", "suite", "smoke", "operations", "exclusion", "joint")
         if (any(previous[k] != record[k] for k in fields) or
                 any(identity(previous["builds"][k]) != identity(reg["builds"][k])
                     for k in ("left","right"))):
@@ -77,7 +82,7 @@ def render(args):
     if args.allow_empty and not args.json:
         raise ValueError("--allow-empty requires --json")
     sessions = discover(root, args.api, args.suite, estimates=bool(args.html),
-                        allow_empty=args.allow_empty)
+                        allow_empty=args.allow_empty, curve_filter=args.bench)
     if args.html:
         from result_paper import render_paper
         paper = render_paper(sessions)
@@ -86,7 +91,7 @@ def render(args):
         return f"Saved {args.html}"
     if args.json:
         return json.dumps({"sessions":sessions}, indent=2)
-    lines = [] if len(sessions) == 1 else [f"P-384 | {len(sessions)} distinct captures in {root} | read each separately"]
+    lines = [] if len(sessions) == 1 else [f"{curve_title(sessions)} | {len(sessions)} distinct captures in {root} | read each separately"]
     if args.api and any(not s["smoke"] for s in sessions):
         lines.append("Decisions require CPU and wall time.")
     for session in sessions:
@@ -97,7 +102,7 @@ def render(args):
             title = "EXCLUDED | " + session["exclusion"]
         if lines:
             lines.append("")
-        lines += [f"{path} | {session['suite']} | {title} | {session['registered']}",
+        lines += [f"{path} | {curve_of(session).label} | {session['suite']} | {title} | {session['registered']}",
                   f"  {display(host)} | {host['arch']} | {host['os']} | raw.csv SHA-256 prefix {session['raw_sha256'][:12]}"]
         for side in ("left", "right"):
             build = session["builds"][side]

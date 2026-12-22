@@ -13,7 +13,8 @@ import progress
 
 from local_io import ROOT, FIXTURE, digest
 from measurement import schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
-from suites import workload_cycles, REGISTRY_SHA256
+from curves import pair_curve
+from suites import workload_cycles, registry_digest
 
 
 def timestamp():
@@ -42,18 +43,22 @@ def collect(output, paths, records, smoke=False, suite="core", *,
     else:
         from hostinfo import linux
         host.update(linux(host["arch"], study_host))
+    curve = pair_curve(records)
+    fixture = curve.fixture
+    if digest(fixture) != curve.corpus:
+        raise ValueError("Fixture changed before measurement")
     cycles = workload_cycles(suite, records, smoke, requested)
     rounds, seed = (2 if smoke else ROUNDS), SEED
-    reg = dict(version=2, registered=timestamp(), host=host, builds=records, primary="sign" if suite=="core" else None, suite=suite,
+    reg = dict(curve=curve.name, version=2, registered=timestamp(), host=host, builds=records, primary="sign" if suite=="core" else None, suite=suite,
                smoke=smoke, rounds=rounds, cycles=cycles, seed=seed, controls=CONTROL,
-               margin=MARGIN, bootstrap=DRAWS, block=2, fixture_sha256=digest(FIXTURE),
-               collector_sha256=digest(__file__), registry_sha256=REGISTRY_SHA256,
+               margin=MARGIN, bootstrap=DRAWS, block=2, fixture_sha256=curve.corpus,
+               collector_sha256=digest(__file__), registry_sha256=registry_digest(curve),
                source={f:digest(ROOT/"native"/f) for f in ("operations.c","bench.rs","extended.inc")})
     if requested is not None:
         reg["requested"] = requested
     for side, path in paths.items():
         records[side]["worker_sha256"] = digest(path)
-        records[side]["preflight"] = command(path, FIXTURE, "check")
+        records[side]["preflight"] = command(path, fixture, "check")
         if records[side]["preflight"] != "15 fixtures passed":
             raise ValueError("preflight failed")
     runs = list(schedule(cycles, rounds, seed))
@@ -90,7 +95,7 @@ def collect(output, paths, records, smoke=False, suite="core", *,
                             sample["throttled"] = bool(thermal_limit(sample["thermal"]))
                     print(json.dumps(sample), file=telemetry, flush=True)
                 start = time.monotonic_ns()
-                values = list(map(int, command(paths[side], FIXTURE, op, str(n), str(offset)).split(",")))
+                values = list(map(int, command(paths[side], fixture, op, str(n), str(offset)).split(",")))
                 if len(values) != 3 or values[0] != n * 15 or min(values) <= 0:
                     raise ValueError("invalid batch")
                 writer.writerow([*row, *values, start])

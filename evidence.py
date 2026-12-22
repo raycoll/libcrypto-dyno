@@ -8,8 +8,9 @@ import json
 from local_io import digest
 from measurement import COLUMNS, ESTIMATOR, LEGACY, estimate, joint_verdict
 from measurement import telemetry_status, validate_protocol, validate_rows
-from suites import REGISTRY_SHA256, display_order, public_name, workload_cycles
-from vectors import CORPUS, ORIGINAL
+from curves import P384, curve_of, pair_curve
+from suites import REGISTRY_SHA256, display_order, public_name, registry_digest, workload_cycles
+from vectors import ORIGINAL
 
 
 # Both catalogs define the same ordered workloads. Only their descriptive
@@ -69,9 +70,25 @@ def load(folder, fixture):
         return data
 
     reg = json.loads(checked("registration.json"))
+    curve = curve_of(reg)
+    if pair_curve(reg["builds"]) != curve:
+        raise ValueError("Capture and worker curves disagree")
+    for build in reg["builds"].values():
+        fixture_hash = build.get("native_inputs", {}).get("fixtures.tsv")
+        if fixture_hash is not None and fixture_hash != reg["fixture_sha256"]:
+            raise ValueError("Capture and worker fixtures disagree")
+        if "defines" in build and ("-DDYNO_P521" in build["defines"]) != (curve != P384):
+            raise ValueError("Worker flags disagree with the capture curve")
+    if curve == P384:
+        registry_ok = compatible_registry(reg["registry_sha256"])
+        fixture_ok = reg["fixture_sha256"] in (curve.corpus, ORIGINAL)
+    else:
+        fixture = curve.fixture
+        registry_ok = reg["registry_sha256"] == registry_digest(curve)
+        fixture_ok = reg["fixture_sha256"] == curve.corpus
     present = fixture.exists() or fixture.is_symlink()
-    if (not compatible_registry(reg["registry_sha256"]) or reg["fixture_sha256"] not in (CORPUS, ORIGINAL)
-            or (present and digest(fixture) != CORPUS)):
+    if (not registry_ok or not fixture_ok
+            or (present and digest(fixture) != curve.corpus)):
         raise ValueError("Fixture or operation registry does not match this reader")
     suite = reg.get("suite", "core")
     cycles = workload_cycles(suite, reg["builds"], reg["smoke"], reg.get("requested"))

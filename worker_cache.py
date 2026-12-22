@@ -11,6 +11,7 @@ import shutil
 import sys
 
 from build import compile_worker, native_inputs
+from curves import curve_of
 from campaign import ROOT, command, digest
 from sources import checksum, save, stage
 from contextlib import contextmanager
@@ -46,10 +47,10 @@ def identity(spec, side, context):
             if dep["mode"] == "import":
                 pin = spec["sources"][dep["source"]]
                 inputs.update(dependency=pin["commit"], vendor_source=pin["tree"])
-    return dict(inputs=inputs, profile=spec["profile"], context=context)
+    return dict(curve=curve_of(spec).name, inputs=inputs, profile=spec["profile"], context=context)
 
 
-def environment(supplied, repo):
+def environment(supplied, repo, curve):
     # Keep build-affecting settings in the key, never their raw values in the receipt.
     names = ("PATH", "CFLAGS", "CXXFLAGS", "ASMFLAGS", "LDFLAGS", "CPPFLAGS",
              "MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "DEVELOPER_DIR", "CPATH",
@@ -71,9 +72,10 @@ def environment(supplied, repo):
         path = Path(shutil.which(name)).resolve()
         versions[name] = [str(path), digest(path), command(name,*flags) if flags else None]
     return dict(host=[platform.system(), platform.machine(), platform.release()],
-                environment=fingerprint(settings), tools=fingerprint(versions), native=native_inputs(),
+                environment=fingerprint(settings), tools=fingerprint(versions), native=native_inputs(curve),
                 recipes={f:digest(ROOT/f) for f in ("build.py","worker_cache.py","sources.py",
-                                                    "providers.py","supplied.py","suites.py","operations.json")})
+                                                    "curves.py","providers.py","supplied.py","suites.py",
+                                                    "operations.json","operations-p521.json")})
 
 
 def contents(folder):
@@ -104,7 +106,7 @@ def verify(folder, expected=None):
             or expected is not None and key != expected or data["files"] != files):
         raise ValueError("Cache identity or files changed")
     record, inputs = data["record"], key["inputs"]
-    if (record["repo"] != inputs["repo"] or files["worker"] != record["worker_sha256"]
+    if (curve_of(key) != curve_of(record) or record["repo"] != inputs["repo"] or files["worker"] != record["worker_sha256"]
             or files["libcrypto.a"] != record["archive"] or files["adapter.o"] != record["adapter"]
             or record["native_inputs"] != key["context"]["native"]):
         raise ValueError("Cache worker metadata mismatch")
@@ -130,7 +132,7 @@ def compile_entry(cache, dest, key, lock, side, supplied, jobs, output, lock_has
         original = staged[side]
         record = deepcopy(original)
         try:
-            worker = compile_worker(work, side, staged["profile"], record, jobs)
+            worker = compile_worker(work, side, staged["profile"], record, jobs, curve_of(key))
         except Exception:
             log = work/(side+".log")
             if log.exists():
@@ -140,7 +142,7 @@ def compile_entry(cache, dest, key, lock, side, supplied, jobs, output, lock_has
         archive = src/"libcrypto.a"
         if not key["inputs"].get("archive"):
             archive = work/("build-"+side)/ADAPTERS[record["repo"]].archive
-        if environment("archive" in key["inputs"], key["inputs"]["repo"]) != key["context"]:
+        if environment("archive" in key["inputs"], key["inputs"]["repo"], curve_of(key)) != key["context"]:
             raise ValueError("Build environment changed during compilation")
         entry = work/"entry"
         entry.mkdir()
@@ -202,7 +204,7 @@ def cached_pair(lock, output, jobs, supplied, cache):
             arm = spec[side]
             repo = (arm if external else spec["sources"][arm["source"]])["repo"]
             if (external, repo) not in contexts:
-                contexts[external, repo] = environment(external, repo)
+                contexts[external, repo] = environment(external, repo, curve_of(spec))
             key = identity(spec, side, contexts[external, repo])
             entry = cache/fingerprint(key)
             hit = entry.exists() or entry.is_symlink()

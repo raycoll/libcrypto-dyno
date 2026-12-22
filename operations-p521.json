@@ -1,0 +1,74 @@
+{
+  "sign": {
+    "boundary": "ECDSA_sign uses a loaded private key and a prepared 64-byte digest. Timing includes a fresh nonce and DER encoding. Hashing is outside timing."
+  },
+  "evp_sign": {
+    "boundary": "EVP_PKEY_sign uses a prepared 64-byte digest and a ready SHA-512 context. Reset output capacity for each DER signature. Hashing is outside timing."
+  },
+  "evp_verify": {
+    "boundary": "Ready SHA-512 public verify context and fixed valid DER fixture."
+  },
+  "do_verify": {
+    "boundary": "Predecoded ECDSA_SIG, public-only key and 64-byte digest. The decoded signature comes from a fixed fixture."
+  },
+  "digest_sign": {
+    "boundary": "Fresh initialized SHA-512 context per operation. Hash the actual 128-byte message and sign. Context preparation outside timing."
+  },
+  "generate_only": {
+    "boundary": "Fresh empty P-521 key per operation. Allocate the batch before timing and free afterwards. No repeated overwrite of an existing key."
+  },
+  "evp_keygen": {
+    "boundary": "Ready P-521 keygen context, null output on entry. Include new key allocation and release."
+  },
+  "ecdh": {
+    "boundary": "Loaded private key, predecoded peer, null KDF and exact 66-byte raw secret."
+  },
+  "evp_derive": {
+    "boundary": "Prepared context and validated peer set before timing. Reset capacity and require the same 66-byte raw secret."
+  },
+  "decode_uncompressed": {
+    "boundary": "Decode 133-byte uncompressed SEC1 point into an allocated destination."
+  },
+  "encode_uncompressed": {
+    "boundary": "Write uncompressed SEC1 point to a ready 133-byte buffer."
+  },
+  "decode_compressed": {
+    "boundary": "Decode 67-byte compressed SEC1 point into an allocated destination."
+  },
+  "encode_compressed": {
+    "boundary": "Write compressed SEC1 point to a ready 67-byte buffer."
+  },
+  "hash_to_curve": null,
+  "ecdh_fips": {
+    "boundary": "Request a 64-byte SHA-512-hashed result. Keep separate from raw ECDH. Record build mode independently. No validation claim."
+  },
+  "b_gen": {
+    "calls": [
+      "EVP_PKEY_generate_from_alg",
+      "EVP_pkey_ec_p521",
+      "EVP_PKEY_free"
+    ],
+    "boundary": "P-521 algorithm descriptor. Allocate and release the key."
+  },
+  "b_encode": null,
+  "b_dhkem_encap": null,
+  "b_dhkem_decap": null,
+  "b_hpke_sender": null,
+  "b_hpke_recipient": null,
+  "b_from_public": {
+    "calls": [
+      "EVP_PKEY_from_subject_public_key_info",
+      "EVP_pkey_ec_p521",
+      "EVP_PKEY_free"
+    ],
+    "boundary": "Decode public key with an explicit P-521 algorithm allowlist and free."
+  },
+  "b_from_private": {
+    "calls": [
+      "EVP_PKEY_from_private_key_info",
+      "EVP_pkey_ec_p521",
+      "EVP_PKEY_free"
+    ],
+    "boundary": "Decode private key with an explicit P-521 algorithm allowlist and free."
+  }
+}

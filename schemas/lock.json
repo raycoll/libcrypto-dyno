@@ -1,8 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "P-384 dyno v2 lock",
+  "title": "Dyno v2 lock",
   "type": "object",
   "properties": {
+    "curve": {"enum": ["p384", "p521"]},
     "name": {
       "type": "string",
       "minLength": 1

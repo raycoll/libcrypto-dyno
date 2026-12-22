@@ -9,7 +9,7 @@ typedef int (*Operation)(Case *);
 static int stream_sign(Case *c) {
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
   size_t n = sizeof(c->new_sig);
-  int ok = ctx && EVP_DigestSignInit(ctx, NULL, EVP_sha384(), NULL, c->signer) == 1;
+  int ok = ctx && EVP_DigestSignInit(ctx, NULL, CURVE_MD(), NULL, c->signer) == 1;
   for (size_t i=0; ok && i<128; i+=32)
     ok = EVP_DigestSignUpdate(ctx, c->msg+i, 32) == 1;
   ok = ok && EVP_DigestSignFinal(ctx, c->new_sig, &n) == 1;
@@ -20,7 +20,7 @@ static int stream_sign(Case *c) {
 
 static int stream_verify(Case *c) {
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  int ok = ctx && EVP_DigestVerifyInit(ctx, NULL, EVP_sha384(), NULL, c->verifier) == 1;
+  int ok = ctx && EVP_DigestVerifyInit(ctx, NULL, CURVE_MD(), NULL, c->verifier) == 1;
   for (size_t i=0; ok && i<128; i+=32)
     ok = EVP_DigestVerifyUpdate(ctx, c->msg+i, 32) == 1;
   ok = ok && EVP_DigestVerifyFinal(ctx, c->msg_sig, c->msg_sig_len) == 1;
@@ -36,7 +36,7 @@ static int keygen_fips(Case *c) {
   return c->used < c->count && EC_KEY_generate_key_fips(c->empty[c->used++]);
 }
 static int ecdh_fips(Case *c) {
-  return ECDH_compute_key_fips(c->secret, 48, c->peer, c->local);
+  return ECDH_compute_key_fips(c->secret, DIGEST_BYTES, c->peer, c->local);
 }
 
 static int derive_from_secret(Case *c) {
@@ -60,23 +60,25 @@ static int point_get_affine_coordinates_GFp(Case *c) {
   return EC_POINT_get_affine_coordinates_GFp(c->group,c->out,c->x,c->y,c->bn_ctx);
 }
 static int decode_compressed(Case *c) {
-  return EC_POINT_oct2point(c->group,c->out,c->compressed,49,c->bn_ctx);
+  return EC_POINT_oct2point(c->group,c->out,c->compressed,COMPRESSED_BYTES,c->bn_ctx);
 }
 static int decode_uncompressed(Case *c) {
-  return EC_POINT_oct2point(c->group,c->out,c->in.peer_q,97,c->bn_ctx);
+  return EC_POINT_oct2point(c->group,c->out,c->in.peer_q,POINT_BYTES,c->bn_ctx);
 }
 static int encode_compressed(Case *c) {
-  return EC_POINT_point2oct(c->group,c->peer,POINT_CONVERSION_COMPRESSED,c->encoded,49,c->bn_ctx)==49;
+  return EC_POINT_point2oct(c->group,c->peer,POINT_CONVERSION_COMPRESSED,c->encoded,COMPRESSED_BYTES,c->bn_ctx)==COMPRESSED_BYTES;
 }
 static int encode_uncompressed(Case *c) {
-  return EC_POINT_point2oct(c->group,c->peer,POINT_CONVERSION_UNCOMPRESSED,c->encoded,97,c->bn_ctx)==97;
+  return EC_POINT_point2oct(c->group,c->peer,POINT_CONVERSION_UNCOMPRESSED,c->encoded,POINT_BYTES,c->bn_ctx)==POINT_BYTES;
 }
 
 #ifndef DYNO_PORTABLE
+#ifndef DYNO_P521
 static int hash_to_curve(Case *c) {
   static const uint8_t dst[]="QUUX-V01-CS02-with-P384_XMD:SHA-384_SSWU_RO_";
   return EC_hash_to_curve_p384_xmd_sha384_sswu(c->group,c->out,dst,sizeof(dst)-1,c->msg,0);
 }
+#endif
 
 static int parse(Case *c, int priv) {
   CBS in;
@@ -104,8 +106,8 @@ static int marshal_private(Case *c) { return marshal(c,1); }
 
 #endif
 static int ecdh_lifecycle(Case *c) {
-  EC_KEY *key=EC_KEY_new_by_curve_name(NID_secp384r1);
-  int ok=key && EC_KEY_generate_key(key) && ECDH_compute_key(c->secret,48,c->peer,key,NULL)==48;
+  EC_KEY *key=EC_KEY_new_by_curve_name(CURVE_NID);
+  int ok=key && EC_KEY_generate_key(key) && ECDH_compute_key(c->secret,FIELD_BYTES,c->peer,key,NULL)==FIELD_BYTES;
   EC_KEY_free(key);
   return ok;
 }
@@ -113,7 +115,7 @@ static int ecdh_lifecycle(Case *c) {
 #ifndef DYNO_PORTABLE
 static int ecdh_ephemeral(Case *c) {
   CBB wire;
-  if (!CBB_init(&wire, 97)) return 0;
+  if (!CBB_init(&wire, POINT_BYTES)) return 0;
   BIGNUM *scalar=BN_new(), *x=BN_new();
   EC_POINT *pub=EC_POINT_new(c->group), *peer=EC_POINT_new(c->group);
   EC_POINT *result=EC_POINT_new(c->group);
@@ -121,11 +123,11 @@ static int ecdh_ephemeral(Case *c) {
     BN_rand_range_ex(scalar,1,EC_GROUP_get0_order(c->group)) &&
     EC_POINT_mul(c->group,pub,scalar,NULL,NULL,NULL) &&
     EC_POINT_point2cbb(&wire,c->group,pub,POINT_CONVERSION_UNCOMPRESSED,NULL) &&
-    CBB_len(&wire)==97 &&
-    EC_POINT_oct2point(c->group,peer,c->in.peer_q,97,NULL) &&
+    CBB_len(&wire)==POINT_BYTES &&
+    EC_POINT_oct2point(c->group,peer,c->in.peer_q,POINT_BYTES,NULL) &&
     EC_POINT_mul(c->group,result,NULL,peer,scalar,NULL) &&
     EC_POINT_get_affine_coordinates_GFp(c->group,result,x,NULL,NULL) &&
-    BN_bn2bin_padded(c->secret,48,x);
+    BN_bn2bin_padded(c->secret,FIELD_BYTES,x);
   BN_free(scalar);
   BN_free(x);
   EC_POINT_free(pub);
@@ -143,15 +145,20 @@ static int aws_paramcheck(Case *c) { return EVP_PKEY_param_check(c->verify); }
 #endif
 
 #ifdef DYNO_B_GENERATE
+#ifdef DYNO_P521
+#define CURVE_ALG EVP_pkey_ec_p521
+#else
+#define CURVE_ALG EVP_pkey_ec_p384
+#endif
 static int b_gen(Case *unused) {
   (void)unused;
-  EVP_PKEY *key=EVP_PKEY_generate_from_alg(EVP_pkey_ec_p384());
+  EVP_PKEY *key=EVP_PKEY_generate_from_alg(CURVE_ALG());
   if (!key) return 0;
   EVP_PKEY_free(key);
   return 1;
 }
 static int b_from_der(Case *c, int priv) {
-  const EVP_PKEY_ALG *alg=EVP_pkey_ec_p384();
+  const EVP_PKEY_ALG *alg=CURVE_ALG();
   EVP_PKEY *key = priv ? EVP_PKEY_from_private_key_info(c->der,c->der_len,&alg,1) :
                          EVP_PKEY_from_subject_public_key_info(c->der,c->der_len,&alg,1);
   if (!key) return 0;
@@ -165,10 +172,10 @@ static int b_from_private(Case *c) { return b_from_der(c,1); }
 #ifdef DYNO_P1363
 static int b_p1363_sign(Case *c) {
   size_t n;
-  return ECDSA_sign_p1363(c->in.digest,48,c->new_sig,&n,sizeof(c->new_sig),c->signing) && n==96;
+  return ECDSA_sign_p1363(c->in.digest,DIGEST_BYTES,c->new_sig,&n,sizeof(c->new_sig),c->signing) && n==2*FIELD_BYTES;
 }
 static int b_p1363_verify(Case *c) {
-  return ECDSA_verify_p1363(c->in.digest,48,c->new_sig,96,c->verifying);
+  return ECDSA_verify_p1363(c->in.digest,DIGEST_BYTES,c->new_sig,2*FIELD_BYTES,c->verifying);
 }
 #endif
 
@@ -242,7 +249,9 @@ Operation lab_select(const char *name) {
   OP(point_is_on_curve);
   OP(point_get_affine_coordinates_GFp);
 #ifndef DYNO_PORTABLE
+#ifndef DYNO_P521
   OP(hash_to_curve);
+#endif
   OP(parse_public);
   OP(marshal_public);
   OP(parse_private);
@@ -282,7 +291,7 @@ Operation lab_select(const char *name) {
   return NULL;
 }
 
-#ifndef DYNO_PORTABLE
+#if !defined(DYNO_PORTABLE) && !defined(DYNO_P521)
 // RFC 9380 Appendix J.2, empty message. Coordinates are big-endian.
 static int kat(Case *c, const char *hex) {
   uint8_t point[97];
@@ -315,7 +324,7 @@ int lab_extra_prepare(Case *c, Operation op, size_t count) {
 #endif
   if (op==decode_compressed || op==encode_compressed) {
     if (!encode_compressed(c)) return 0;
-    memcpy(c->compressed,c->encoded,49);
+    memcpy(c->compressed,c->encoded,COMPRESSED_BYTES);
     if (!decode_compressed(c) || EC_POINT_cmp(c->group,c->out,c->peer,NULL)) return 0;
   }
 #ifndef DYNO_PORTABLE
@@ -329,20 +338,22 @@ int lab_extra_prepare(Case *c, Operation op, size_t count) {
       || op==b_from_private
 #endif
   ) return marshal_private(c) && parse_private(c);
+#ifndef DYNO_P521
   if (op==hash_to_curve)
     return op(c) && kat(c,
       "eb9fe1b4f4e14e7140803c1d99d0a93cd823d2b024040f9c067a8eca1f5a2eeac9ad604973527a356f3fa3aeff0e4d83"
       "0c21708cff382b7f4643c07b105c2eaec2cead93a917d825601e63c8f21f6abd9abc22c93c2bed6f235954b25048bb1a");
 #endif
+#endif
   if (op==stream_sign) {
-    uint8_t hash[48];
-    return op(c) && SHA384(c->msg,128,hash) &&
-      ECDSA_verify(0,hash,48,c->new_sig,c->new_sig_len,c->verifying)==1;
+    uint8_t hash[DIGEST_BYTES];
+    return op(c) && CURVE_HASH(c->msg,128,hash) &&
+      ECDSA_verify(0,hash,DIGEST_BYTES,c->new_sig,c->new_sig_len,c->verifying)==1;
   }
 #ifndef DYNO_PORTABLE
   if (op==ecdh_fips) {
-    uint8_t hash[48];
-    return op(c) && SHA384(c->in.expected,48,hash) && !memcmp(hash,c->secret,48);
+    uint8_t hash[DIGEST_BYTES];
+    return op(c) && CURVE_HASH(c->in.expected,FIELD_BYTES,hash) && !memcmp(hash,c->secret,DIGEST_BYTES);
   }
 #endif
 #ifdef DYNO_ENCODE

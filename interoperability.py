@@ -9,111 +9,36 @@ import subprocess
 import tempfile
 
 from build import native_inputs
-from campaign import ROOT, FIXTURE, digest
+from campaign import ROOT, digest
 from sources import save
-from vectors import CORPUS
 
-# Textbook affine arithmetic, variable time. Never use this with secret inputs.
-P = (1<<384) - (1<<128) - (1<<96) + (1<<32) - 1
-N = int("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf"
-        "581a0db248b0a77aecec196accc52973",16)
-G = (int("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",16),
-     int("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",16))
-B = (G[1]**2-G[0]**3+3*G[0])%P
+from curves import P384, pair_curve, curve_of
+from public_points import GROUPS, add, mul, integer, point, encode, verify, require
 
 
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def add(a,b):
-    if a is None:
-        return b
-    if b is None:
-        return a
-    x,y=a
-    u,v=b
-    if x==u:
-        if (y+v)%P==0:
-            return None
-        slope=(3*x*x-3)*pow(2*y,-1,P)%P
-    else:
-        slope=(v-y)*pow(u-x,-1,P)%P
-    z=(slope*slope-x-u)%P
-    return z,(slope*(x-z)-y)%P
-
-
-def mul(scalar, point):
-    out=None
-    for bit in bin(scalar)[2:]:
-        out=add(out,out)
-        if bit=="1":
-            out=add(out,point)
-    return out
-
-
-def integer(data):
-    return int.from_bytes(data,"big")
-
-
-def point(data):
-    x,y=integer(data[1:49]),integer(data[49:])
-    require(len(data)==97 and data[0]==4 and x<P and y<P and
-            (y*y-x*x*x+3*x-B)%P==0, "Invalid fixture point")
-    return x,y
-
-
-def encode(q, compressed=False):
-    x,y=q
-    if compressed:
-        return bytes([2+y%2])+x.to_bytes(48,"big")
-    return b"\x04"+x.to_bytes(48,"big")+y.to_bytes(48,"big")
-
-
-def signature_values(der):
-    require(8<=len(der)<=104 and der[:2]==bytes([48,len(der)-2]),"Bad DER sequence")
-    offset=2
-    values=[]
-    for _ in range(2):
-        require(offset+2<=len(der) and der[offset]==2,"Bad DER integer")
-        n=der[offset+1]
-        data=der[offset+2:offset+2+n]
-        require(1<=n<=49 and len(data)==n and data[0]<128 and
-                (n==1 or data[0]!=0 or data[1]>=128),"Non-canonical DER integer")
-        values.append(integer(data))
-        offset+=2+n
-    require(offset==len(der) and all(0<v<N for v in values),"Invalid signature range")
-    return values
-
-
-def verify(key, message_hash, der):
-    r,s=signature_values(der)
-    inv=pow(s,-1,N)
-    q=add(mul(integer(message_hash)*inv%N,G),mul(r*inv%N,key))
-    require(q is not None and q[0]%N==r,"Independent signature check failed")
-
-
-def read_vectors():
-    require(digest(FIXTURE)==CORPUS,"Expected the original public corpus")
+def read_vectors(curve=P384):
+    group = GROUPS[curve]
+    N, G = group.order, group.generator
+    w, q, hlen = curve.width, 1 + 2*curve.width, curve.digest_size
+    require(digest(curve.fixture)==curve.corpus,"Expected the original public corpus")
     rows=[]
-    for line in FIXTURE.read_text().splitlines():
+    for line in curve.fixture.read_text().splitlines():
         fields=[bytes.fromhex(x) for x in line.split("\t")]
-        require([len(x) for x in fields[:-1]]==[48,97,97,48,48,97,48],"Fixture width mismatch")
+        require([len(x) for x in fields[:-1]]==[w,q,q,w,w,q,hlen],"Fixture width mismatch")
         d,local,peer,secret,signer,key,h,sig=fields
         require(0<integer(d)<N and 0<integer(signer)<N,"Invalid public test scalar")
-        actual=mul(integer(d),G)
-        public=mul(integer(signer),G)
-        other=point(peer)
-        shared=mul(integer(d),other)
-        require(actual==point(local) and public==point(key) and shared[0]==integer(secret),
+        actual=mul(group, integer(d),G)
+        public=mul(group, integer(signer),G)
+        other=point(curve, peer)
+        shared=mul(group, integer(d),other)
+        require(actual==point(curve, local) and public==point(curve, key) and shared[0]==integer(secret),
                 "Independent key or ECDH answer differs")
-        verify(public,h,sig)
-        message=bytes(h[i%48]^i for i in range(128))
-        results=[secret,secret,local,encode(shared),encode(add(public,shared)),
-                 encode(add(other,actual)),encode(add(other,other)),encode(other,True),peer]
+        verify(curve, public,h,sig)
+        message=bytes(h[i%hlen]^i for i in range(128))
+        results=[secret,secret,local,encode(curve, shared),encode(curve, add(group, public,shared)),
+                 encode(curve, add(group, other,actual)),encode(curve, add(group, other,other)),encode(curve, other,True),peer]
         rows.append((b"".join(fields[:-1])+bytes([len(sig)])+sig,results,
-                     public,h,hashlib.sha384(message).digest()))
+                     public,h,hashlib.new("sha"+str(hlen*8), message).digest()))
     require(len(rows)==15,"Expected 15 vectors")
     return rows
 
@@ -125,10 +50,11 @@ def build_probe(build, side, rec, folder):
         from supplied import header_digest
         archive=src/"libcrypto.a"
         require(header_digest(src/"include")==rec["headers_sha256"],"Changed supplied headers")
-    require(rec["native_inputs"]==native_inputs() and digest(archive)==rec["archive"]
+    require(rec["native_inputs"]==native_inputs(curve_of(rec)) and digest(archive)==rec["archive"]
             and digest(build/(side+"-worker"))==rec["worker_sha256"], "Changed build")
     for name,sha in rec["headers"].items():
         require(digest(src/"include/openssl"/name)==sha,"Changed headers")
+    require(("-DDYNO_P521" in rec["defines"]) == (curve_of(rec) != P384), "Wrong worker curve")
     require(all(flag.startswith("-DDYNO_") and flag[2:].isidentifier()
                 for flag in rec["defines"]),"Unexpected adapter flags")
     runtime=["-lc++"] if platform.system()=="Darwin" else ["-lstdc++","-lpthread","-ldl","-lm"]
@@ -141,7 +67,9 @@ def build_probe(build, side, rec, folder):
 
 def verify_receipt(receipt, records):
     """Bind successful interoperability checks to the selected worker pair."""
-    if receipt.get("corpus") != CORPUS or receipt.get("fixtures") != 15:
+    curve = pair_curve(records)
+    if (curve_of(receipt) != curve or receipt.get("corpus") != curve.corpus
+            or receipt.get("fixtures") != 15):
         raise ValueError("Wrong interoperability corpus. Recheck the pair.")
     for side, peer in (("left", "right"), ("right", "left")):
         build = records[side]
@@ -159,8 +87,9 @@ def exchange(build,output):
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"{output} already exists. Inspect the saved check or choose a fresh --output.")
     meta=json.loads((build/"build.json").read_bytes())
-    rows=read_vectors()
-    report=dict(corpus=CORPUS,reference=digest(Path(__file__)),probe_source=digest(ROOT/"native/exchange.c"),
+    curve = pair_curve(meta)
+    rows=read_vectors(curve)
+    report=dict(curve=curve.name,corpus=curve.corpus,reference=digest(Path(__file__)),probe_source=digest(ROOT/"native/exchange.c"),
                 scope="Untimed probes against worker archives, public inputs only",fixtures=len(rows))
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         probes={k:build_probe(build,k,meta[k],Path(tmp)) for k in ["left","right"]}
@@ -174,7 +103,7 @@ def exchange(build,output):
                 require(result[:9]==answers,f"Independent point or secret mismatch in {side} row {i}")
                 payload.extend(raw)
                 for j,signature in enumerate(result[9:]):
-                    verify(public,h if j<2 else mh,signature)
+                    verify(curve, public,h if j<2 else mh,signature)
                     payload.extend(bytes([len(signature)])+signature)
             subprocess.run([probes[other],"verify"],input=payload,check=True)
             origin = {k:meta[side][k] for k in ("commit","origin","headers_sha256") if k in meta[side]}

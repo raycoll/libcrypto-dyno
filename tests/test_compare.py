@@ -150,6 +150,17 @@ class ResultDelivery(unittest.TestCase):
         self.assertNotIn(b"Traceback", run.stderr)
         self.assertNotIn(b"Broken pipe", run.stderr)
 
+    def test_bench_preview(self):
+        def preview(*options):
+            return subprocess.check_output([*self.command, *options], text=True, stderr=subprocess.PIPE)
+
+        self.assertIn("execution check only", preview())
+        timed = preview("--bench", "P-521")
+        self.assertIn("quick timing | libcrypto suite", timed)
+        self.assertIn("P-521", timed)
+        self.assertIn("quick timing | evp_sign", preview("--bench", "p521", "--api", "EVP_PKEY_sign"))
+        self.assertIn("execution check only", preview("--bench", "p521", "--mode", "smoke"))
+
     def test_local_preview_paths(self):
         run = subprocess.run(self.command, capture_output=True, text=True, check=True)
         self.assertLess(run.stdout.index(str(self.left)), run.stdout.index(str(self.right)))

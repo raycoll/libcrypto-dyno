@@ -4,16 +4,25 @@ use std::fs;
 use std::ptr::NonNull;
 use std::time::Instant;
 
+#[cfg(p521)]
+const WIDTHS: (usize, usize, usize) = (66, 64, 144);
+#[cfg(not(p521))]
+const WIDTHS: (usize, usize, usize) = (48, 48, 128);
+const FIELD: usize = WIDTHS.0;
+const POINT: usize = 1 + 2 * FIELD;
+const DIGEST: usize = WIDTHS.1;
+const SIGNATURE_CAPACITY: usize = WIDTHS.2;
+
 #[repr(C)]
 struct Input {
-    local_d: [u8; 48],
-    local_q: [u8; 97],
-    peer_q: [u8; 97],
-    expected: [u8; 48],
-    sign_d: [u8; 48],
-    sign_q: [u8; 97],
-    digest: [u8; 48],
-    sig: [u8; 128],
+    local_d: [u8; FIELD],
+    local_q: [u8; POINT],
+    peer_q: [u8; POINT],
+    expected: [u8; FIELD],
+    sign_d: [u8; FIELD],
+    sign_q: [u8; POINT],
+    digest: [u8; DIGEST],
+    sig: [u8; SIGNATURE_CAPACITY],
     sig_len: usize,
 }
 
@@ -21,6 +30,7 @@ type Op = unsafe extern "C" fn(*mut c_void) -> i32;
 unsafe extern "C" {
     fn lab_select(name: *const std::ffi::c_char) -> Option<Op>;
     fn lab_extra_prepare(case: *mut c_void, operation: Op, count: usize) -> i32;
+    fn lab_input_size() -> usize;
     fn lab_new(row: *const Input) -> *mut c_void;
     fn lab_free(case: *mut c_void);
     fn lab_keygen(case: *mut c_void) -> i32;
@@ -65,7 +75,7 @@ fn case_from_line(line: &str) -> Case {
     let [d, q, peer, z, sd, sq, digest, signature] = fields.as_slice() else {
         panic!("invalid fixture fields")
     };
-    let mut sig = [0; 128];
+    let mut sig = [0; SIGNATURE_CAPACITY];
     sig[..signature.len()].copy_from_slice(signature);
     let row = Input {
         local_d: d.as_slice().try_into().unwrap(),
@@ -101,6 +111,7 @@ fn main() {
         args.len() >= 3,
         "usage: worker FIXTURES check | OP CYCLES OFFSET"
     );
+    assert_eq!(size_of::<Input>(), unsafe { lab_input_size() });
     let data = fs::read_to_string(&args[1]).expect("read fixture corpus");
     let corpus: Vec<_> = data.lines().map(case_from_line).collect();
     assert!(!corpus.is_empty());

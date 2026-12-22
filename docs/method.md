@@ -5,6 +5,24 @@ the API and directory with yours. Check what ran and which work the timer
 included. For example, `ECDSA_sign` signs a prepared digest and includes
 nonce generation and DER encoding. DigestSign also includes hashing.
 
+## Which work changes with the curve?
+
+| Input | P-384 | P-521 |
+| --- | --- | --- |
+| Digest for prehashed signing and verification | SHA-384, 48 bytes | SHA-512, 64 bytes |
+| Raw ECDH secret or field element | 48 bytes | 66 bytes |
+| Compressed / uncompressed SEC1 point | 49 / 97 bytes | 67 / 133 bytes |
+
+Prehashed calls exclude hashing. DigestSign and DigestVerify process
+a 128-byte message. ECDSA signatures use variable-length DER unless
+the operation specifies another format. Raw ECDH has no KDF.
+
+Compare the same operation and curve in both builds. P-521 skips
+the P-384-specific hash-to-curve, encode-to-curve, DHKEM and HPKE
+adapters. Use `compare --capabilities` to see which of the remaining
+calls both inputs support. Timing a function with a FIPS suffix
+does not establish module validation or compliance.
+
 ## Can I report a difference?
 
 Skip excluded sessions and smoke checks. For each operation, check both

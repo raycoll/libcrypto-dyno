@@ -1,12 +1,14 @@
 # P-384 Dyno
 
-Compare the time a P-384 call takes in two builds of libcrypto.
+Time a P-384 or P-521 call in two builds of libcrypto.
 Dyno checks each build against itself to detect noise and saves
 the samples for offline replay.
 
 [Static libraries](docs/cli.md#bring-your-own-libcryptoa) · [Patches and s2n-bignum](docs/cli.md#compare-a-dependency-or-patch) · [Other calls](docs/cli.md#choose-a-call)
 
 ## Compare two commits
+
+P-384 is the default. For [P-521](docs/cli.md#choose-a-benchmark), add `--bench p521` to both commands.
 
 From Dyno’s directory, preview the first parent of `HEAD` (left) and
 `HEAD` (right) in a trusted AWS-LC checkout. This needs Python 3.11+,
@@ -25,7 +27,7 @@ after building.
 ./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --wait-idle 180
 ```
 
-## Example result
+## Example P-384 result
 
 One Apple M5 Max run compared AWS-LC `e8f63f61` (left) with
 `c22d3ed6` (right). Times are in microseconds per call.

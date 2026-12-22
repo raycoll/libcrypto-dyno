@@ -1,5 +1,6 @@
 """Display v2 paired captures. Retain the original reader entry points."""
 from evidence import load
+from curves import curve_of
 from hostinfo import display
 from local_io import FIXTURE
 from measurement import CONTROL, ESTIMATOR, LEGACY, change_percent, dependency, interval, joint_verdict, outcome
@@ -38,7 +39,7 @@ def identify(side):
 def report_header(report):
     reg = report["registration"]
     host = reg["host"]
-    lines = ["P-384 | " + reg["registered"], " | ".join([
+    lines = [curve_of(reg).label + " | " + reg["registered"], " | ".join([
         display(host), host["arch"],
         host["os"],host["kernel"],host["placement"]])]
     if not reg["smoke"]:

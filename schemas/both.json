@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "P-384 dyno combined replay",
+  "title": "Dyno combined replay",
   "type": "object",
   "properties": {
     "cpu": {"$ref": "result.json", "properties": {"timer": {"const": "cpu"}}},

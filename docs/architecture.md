@@ -1,15 +1,32 @@
 # How a comparison runs
 
-Dyno builds a separate executable for each library. Each executable,
-called a worker, runs the selected operations against its own libcrypto.
+`--bench` selects a benchmark by ID. Each current ID names a curve and
+its catalog of workloads. `--api` narrows the selection within that catalog.
+Workers are specific to a curve and a library build. The source lock
+pins the curve before worker lookup. A cache hit must match the
+curve, library, headers, toolchain and native inputs.
 
 ```text
-Git revisions → source lock → staged sources → build ─┐
-                                                      ├→ workers → checks
-Static archives and matching headers ─────────────────┘               │
-                                                                      ↓
-Report ← replay ← saved samples and metadata ← timed batches ← checked pair
+Git revisions or static archives + benchmark ID
+                ↓
+        lock → cache or build → left and right workers
+                                        ↓
+  public vectors → independent checks and signature exchange
+                                        ↓
+                           timed batches and controls
+                                        ↓
+                registration + samples → replay → reports
 ```
+
+- `curves.py` defines each curve's input sizes and corpus identity.
+  `suites.py` applies `operations-p521.json` to `operations.json` for P-521.
+  A null entry omits a curve-specific operation. Replay checks the digest
+  of the resulting ordered catalog.
+- `vectors.py` generates deterministic fixtures. `public_points.py`
+  checks public test data independently of the measured libraries.
+  Never use these inputs or variable-time checks with secrets.
+- `interoperability.py` binds the receipt to the workers and curve.
+  `evidence.py` rejects mismatched registrations, corpora and catalogs.
 
 - `dyno` dispatches commands. `compare.py` resolves input choices and
   coordinates the two sides.
@@ -17,8 +34,7 @@ Report ← replay ← saved samples and metadata ← timed batches ← checked p
   [The local pair example](../examples/local-pair.json) shows a source
   specification for `plan`. `build.py` compiles the workers.
 - `native/operations.c` calls the library. `native/bench.rs` times batches.
-  `native/public-v2.txt` contains public benchmark inputs. Never use these
-  values as secrets.
+  Both sides compile for the same curve, with no selection in the timed loop.
 - `measurement.py` defines the schedule and paired estimates.
   `report.py` reads saved measurements so [replay](cli.md#replay-a-session)
   can recompute the result without rebuilding either library.

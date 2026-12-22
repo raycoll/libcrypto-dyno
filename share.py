@@ -9,13 +9,13 @@ from local_io import FIXTURE, digest
 SAFE_HOST = {"arch","allowed_cpus","logical","hw.memsize","kernel","os","hw.model","hw.physicalcpu",
              "hw.perflevel0.name","hw.perflevel1.name","hw.perflevel0.physicalcpu",
              "hw.perflevel1.physicalcpu","machdep.cpu.brand_string","placement","version"}
-SAFE_BUILD = {"origin","headers_sha256","link_runtime","s2n_commit","input_patch_sha256",
+SAFE_BUILD = {"curve","origin","headers_sha256","link_runtime","s2n_commit","input_patch_sha256",
               "probes","defines","native_inputs","repo","commit","tree","vendor_tree",
               "archive","adapter","section_sizes",
               "object_size","worker_sha256","preflight","profile","harness","dispatch",
               "effective_tree","lock_sha256","importer_sha256","original_tree","patch_sha256",
               "checksums","headers","toolchain","size","flags","settings"}
-SAFE_RUN = {"start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
+SAFE_RUN = {"curve","start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
             "margin","bootstrap","block","fixture_sha256","collector_sha256",
             "registry_sha256","source"}
 

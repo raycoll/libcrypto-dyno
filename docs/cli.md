@@ -21,6 +21,50 @@ Use trusted sources and archives. Building and measuring execute local code.
 Dyno builds Git revisions in separate directories. A path alone means
 `HEAD`. Append `@REF` to select a branch, tag or commit.
 
+## Choose a benchmark
+
+Use `--bench p384` or `--bench p521` to time the shared calls both builds
+support. Dyno accepts `P-384` and `P-521` too. List the candidates, preview
+the comparison, then run it.
+
+```sh
+./dyno explain p521
+./dyno compare ../before ../after --bench p521 --preview
+./dyno compare ../before ../after --bench p521
+```
+
+An explicit benchmark selects quick timing. Add `--api` to narrow the
+run, `--mode review` for full batches or `--mode smoke` to check execution
+without timing. With two paths alone, `compare` checks P-384 execution.
+Use `--capabilities` to see which calls each build supports.
+
+For example, compare two local AWS-LC revisions. Replace the paths
+and refs with your own. Use full commit IDs to repeat a run.
+
+```sh
+./dyno explain EVP_PKEY_sign --bench p521
+./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --bench p521 --api EVP_PKEY_sign --preview
+./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --bench p521 --api EVP_PKEY_sign --wait-idle 180
+```
+
+To test a local dependency change, keep the AWS-LC revision fixed.
+
+```sh
+./dyno compare ../aws-lc ../aws-lc --bench p521 --right-bignum ../s2n-bignum@HEAD --api ECDSA_verify --preview
+```
+
+Remove `--preview` to build and measure. Use a wrapper revision that
+supports the dependency. If a branch already includes an import, compare
+the two wrapper commits directly to use each one's vendored code.
+
+`--bench` works with static archives and `run PATH` too. A saved pair or
+lock keeps its benchmark. With `run --pair` or `run --lock`, omit timing
+options for a smoke check or pass the matching `--bench` for quick timing.
+To change benchmarks, start a new comparison. Replaying a capture reads its curve
+automatically. Filter a folder containing both curves with
+`./dyno results --from runs --bench p521` or
+`./dyno report --from runs --bench p521 --format csv`.
+
 ## Choose a call
 
 `./dyno explain` lists known workloads. To see which ones two builds
@@ -33,8 +77,7 @@ timing. Replace the paths below with your local checkouts.
 ```
 
 Select a C name or workload ID with `--api`. Repeat the flag to time
-several calls. With two paths alone, `compare` checks execution. Adding
-`--api` selects quick timing unless you specify another mode.
+several calls. On its own, `--api` selects quick timing on P-384.
 For a single build, `./dyno run ../before --api EVP_PKEY_sign` measures
 the build against itself.
 

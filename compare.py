@@ -28,13 +28,16 @@ def arguments(sub):
 
   {SIGN_EXAMPLE}
 
-Two paths check execution without timing. Add --api NAME for quick timing.
+Two paths check P-384 execution. Use --bench p384 or --bench p521 for
+quick timing of shared calls. Add --api NAME to time a specific call.
 Use --preview to inspect inputs or --capabilities to build and list calls.
 --wait-idle bounds the readiness wait after setup, not total runtime.
 Use trusted builds. Git inputs exclude uncommitted edits. Public reviews
 require --fetch. Static archives need matching headers.""",
         epilog="See docs/cli.md for archive inputs, patches and saved runs.")
     parser.set_defaults(action="compare", single_input=False)
+    from curves import bench_option
+    bench_option(parser)
     parser.add_argument("--fetch", action="store_true",
                         help="fetch public Git revisions into temporary storage, e.g. aws-lc#123, boringssl@main or boringssl:12008/2")
     cache = parser.add_mutually_exclusive_group()
@@ -139,6 +142,8 @@ def specification(args):
     select_inputs(args)
     sources, supplied = {}, {}
     spec = dict(name="local-compare", schema_version=2, profile=args.profile, sources=sources)
+    if getattr(args, "bench", None):
+        spec["curve"] = args.bench
     for side in ("left", "right"):
         patch = getattr(args, side + "_patch")
         archive = getattr(args, side + "_lib")
@@ -186,7 +191,8 @@ def describe(lock, local=None):
     header = "Pinned inputs" if any("url" in x for x in lock["sources"].values()) else "Local inputs"
     if lock["sources"]:
         header += f" | build profile {lock['profile']}"
-    lines = [header]
+    from curves import curve_of
+    lines = [header + " | " + curve_of(lock).label]
     for side in ("left", "right"):
         if lock[side].get("origin") == "supplied":
             if local:
@@ -331,10 +337,11 @@ def compare(args):
             verify_reference(current, metadata["right"])
         if args.capabilities:
             from build import read_workers
-            from campaign import command, FIXTURE
+            from campaign import command
+            from curves import pair_curve
             paths, builds = read_workers(root/"lock.json", root/"build")
             for side in (("left", "right") if not records else ("right",)):
-                if command(paths[side], FIXTURE, "check") != "15 fixtures passed":
+                if command(paths[side], pair_curve(builds).fixture, "check") != "15 fixtures passed":
                     raise ValueError(f"{side} preflight failed")
                 records.append(builds[side])
     if args.capabilities:

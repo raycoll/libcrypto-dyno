@@ -18,8 +18,8 @@ also verifies the capture files and the order of timed calls. Keep
 | --- | --- |
 | [spec.json](spec.json) | Input to `plan --spec`. Local paths resolve relative to the spec. Public HTTPS objects require pins. |
 | [lock.json](lock.json) | Source lock written by `plan --lock` or printed by a source preview. Keep the accompanying `.local.json` path mapping private. |
-| [both.json](both.json) | Combined output of `replay --timer both --json`, `run --pair DIR --json` and individual comparisons with `--mode` or `--api` and `--json`. |
-| [result.json](result.json) | Single clock from `replay --json` or `replay --timer wall --json`. Also the CPU output of a single pair from `compare` or `run --lock` with `--json` and neither `--mode` nor `--api`. |
+| [both.json](both.json) | Combined output of `replay --timer both --json`, `run --pair DIR --json` and individual comparisons with `--mode`, `--api` or the quick timing implied by `--bench`, plus `--json`. |
+| [result.json](result.json) | Single clock from `replay --json` or `replay --timer wall --json`. Also the CPU output of a single pair from `compare` or `run --lock` with `--json` when no mode, API or implicit quick timing applies. |
 | [error.json](error.json) | Last line of stderr for handled command failures that emit JSON diagnostics. |
 
 ## Finding and explaining results
@@ -36,7 +36,7 @@ Without an API or ID, joint is empty and both result arrays are empty.
 A query returns rows only for matching operations. This is local data
 including filesystem paths. Use export to prepare a share.
 
-The `explain --json` object contains registry_sha256 and workloads. Each
+The `explain --json` object contains curve, registry_sha256 and workloads. Each
 workload has id, api, calls, tier, scope, boundary and fixtures. With
 `--from DIR` the top level adds registration, raw_sha256, exclusion and
 peak_load. A recorded workload adds cycles, warmup_calls_per_batch,
@@ -178,6 +178,21 @@ identifies `paired-v3` in the estimator field. The explicit
 `--estimator legacy-v2` option preserves the previous JSON, which omitted
 that field. Keep the estimator alongside the raw digest when comparing
 analyses.
+
+## Curve identity
+
+The CLI maps `--bench p384` and `--bench p521` to the top-level `curve`
+field in a v2 spec. Set it to `p384` or `p521`.
+If omitted, the lock and workers default to P-384. New captures write
+`registration.curve` and the same value in each build. P-384 captures
+created before this field was introduced remain readable. A P-521
+registration requires the P-521 corpus and operation catalog digests.
+Exports preserve these fields.
+
+Results and reports identify the curve per session. The capability
+document and interoperability receipt carry a top-level `curve`.
+Format IDs beginning with `p384-` name existing wire formats. Read
+the curve field to identify the benchmark.
 
 ## Capability inventory
 

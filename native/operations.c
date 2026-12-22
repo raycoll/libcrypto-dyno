@@ -20,17 +20,34 @@
 #include <string.h>
 #include <time.h>
 
+// A worker is specialized at compile time. For P-521 the ECDH secret
+// and coordinates are 66 bytes, but the SHA-512 digest is 64 bytes.
+#ifdef DYNO_P521
+#define CURVE_NID NID_secp521r1
+#define CURVE_MD EVP_sha512
+#define CURVE_HASH SHA512
+enum { FIELD_BYTES = 66, DIGEST_BYTES = 64, SIGNATURE_CAPACITY = 144 };
+#else
+#define CURVE_NID NID_secp384r1
+#define CURVE_MD EVP_sha384
+#define CURVE_HASH SHA384
+enum { FIELD_BYTES = 48, DIGEST_BYTES = 48, SIGNATURE_CAPACITY = 128 };
+#endif
+enum { POINT_BYTES = 1 + 2 * FIELD_BYTES, COMPRESSED_BYTES = 1 + FIELD_BYTES };
+
 typedef struct {
-  uint8_t local_d[48], local_q[97], peer_q[97], expected[48];
-  uint8_t sign_d[48], sign_q[97], digest[48], sig[128];
+  uint8_t local_d[FIELD_BYTES], local_q[POINT_BYTES], peer_q[POINT_BYTES], expected[FIELD_BYTES];
+  uint8_t sign_d[FIELD_BYTES], sign_q[POINT_BYTES], digest[DIGEST_BYTES], sig[SIGNATURE_CAPACITY];
   size_t sig_len;
 } Input;
+
+size_t lab_input_size(void) { return sizeof(Input); }
 
 typedef struct {
   Input in;
   const EC_GROUP *group;
   BIGNUM *x, *y;
-  uint8_t seed[48], encoded[97], compressed[49], der[512];
+  uint8_t seed[FIELD_BYTES], encoded[POINT_BYTES], compressed[COMPRESSED_BYTES], der[512];
   size_t der_len;
 #ifdef DYNO_DHKEM
   EVP_HPKE_KEY *hpke;
@@ -38,7 +55,7 @@ typedef struct {
   EVP_PKEY *signer, *verifier, *private_key, *peer_key;
   EVP_PKEY_CTX *sign, *verify, *derive, *generate;
   ECDSA_SIG *parsed;
-  uint8_t msg[128], msg_sig[128];
+  uint8_t msg[128], msg_sig[SIGNATURE_CAPACITY];
   unsigned msg_sig_len;
   EC_KEY **empty;
   EVP_MD_CTX **md;
@@ -46,17 +63,17 @@ typedef struct {
   EC_KEY *local, *signing, *verifying;
   EC_POINT *peer, *out;
   BN_CTX *bn_ctx;
-  uint8_t secret[48], new_sig[128];
+  uint8_t secret[FIELD_BYTES], new_sig[SIGNATURE_CAPACITY];
   unsigned new_sig_len;
 } Case;
 
-static EC_KEY *read_key(const uint8_t *d, const uint8_t q[97]) {
-  EC_KEY *key = EC_KEY_new_by_curve_name(NID_secp384r1);
+static EC_KEY *read_key(const uint8_t *d, const uint8_t q[POINT_BYTES]) {
+  EC_KEY *key = EC_KEY_new_by_curve_name(CURVE_NID);
   if (key == NULL) return NULL;
   const uint8_t *p = q;
-  int ok = o2i_ECPublicKey(&key, &p, 97) != NULL && p == q + 97;
+  int ok = o2i_ECPublicKey(&key, &p, POINT_BYTES) != NULL && p == q + POINT_BYTES;
   if (ok && d != NULL) {
-    BIGNUM *priv = BN_bin2bn(d, 48, NULL);
+    BIGNUM *priv = BN_bin2bn(d, FIELD_BYTES, NULL);
     ok = priv != NULL && EC_KEY_set_private_key(key, priv);
     BN_free(priv);
   }
@@ -112,8 +129,8 @@ Case *lab_new(const Input *in) {
   const EC_GROUP *group = EC_KEY_get0_group(c->local);
   c->peer = EC_POINT_new(group);
   c->out = EC_POINT_new(group);
-  if (!c->out || !c->peer ||
-      !EC_POINT_oct2point(group, c->peer, in->peer_q, 97, c->bn_ctx)) goto fail;
+  if (EC_GROUP_get_curve_name(group) != CURVE_NID || !c->out || !c->peer ||
+      !EC_POINT_oct2point(group, c->peer, in->peer_q, POINT_BYTES, c->bn_ctx)) goto fail;
   EC_KEY *peer = read_key(NULL, in->peer_q);
   if (!peer) goto fail;
   c->peer_key = wrap(peer);
@@ -136,15 +153,15 @@ Case *lab_new(const Input *in) {
   if (!c->sign || !c->verify || !c->derive || !c->generate || !c->parsed ||
       EVP_PKEY_sign_init(c->sign) != 1 ||
       EVP_PKEY_verify_init(c->verify) != 1 ||
-      EVP_PKEY_CTX_set_signature_md(c->sign, EVP_sha384()) != 1 ||
-      EVP_PKEY_CTX_set_signature_md(c->verify, EVP_sha384()) != 1 ||
+      EVP_PKEY_CTX_set_signature_md(c->sign, CURVE_MD()) != 1 ||
+      EVP_PKEY_CTX_set_signature_md(c->verify, CURVE_MD()) != 1 ||
       EVP_PKEY_keygen_init(c->generate) != 1 ||
-      EVP_PKEY_CTX_set_ec_paramgen_curve_nid(c->generate, NID_secp384r1) != 1 ||
+      EVP_PKEY_CTX_set_ec_paramgen_curve_nid(c->generate, CURVE_NID) != 1 ||
       EVP_PKEY_derive_init(c->derive) != 1 ||
       EVP_PKEY_derive_set_peer(c->derive, c->peer_key) != 1) goto fail;
-  for (size_t i = 0; i < sizeof(c->msg); i++) c->msg[i] = in->digest[i % 48] ^ i;
-  uint8_t hash[48];
-  if (!SHA384(c->msg, sizeof(c->msg), hash) ||
+  for (size_t i = 0; i < sizeof(c->msg); i++) c->msg[i] = in->digest[i % DIGEST_BYTES] ^ i;
+  uint8_t hash[DIGEST_BYTES];
+  if (!CURVE_HASH(c->msg, sizeof(c->msg), hash) ||
       !ECDSA_sign(0, hash, sizeof(hash), c->msg_sig, &c->msg_sig_len, c->signing)) goto fail;
   return c;
 fail:
@@ -154,22 +171,22 @@ fail:
 
 int lab_keygen(Case *unused) {
   (void)unused;
-  EC_KEY *key = EC_KEY_new_by_curve_name(NID_secp384r1);
+  EC_KEY *key = EC_KEY_new_by_curve_name(CURVE_NID);
   const int ok = key != NULL && EC_KEY_generate_key(key);
   EC_KEY_free(key);
   return ok;
 }
 
 int lab_ecdh(Case *c) {
-  return ECDH_compute_key(c->secret, sizeof(c->secret), c->peer, c->local, NULL) == 48;
+  return ECDH_compute_key(c->secret, sizeof(c->secret), c->peer, c->local, NULL) == FIELD_BYTES;
 }
 
 int lab_sign(Case *c) {
-  return ECDSA_sign(0, c->in.digest, 48, c->new_sig, &c->new_sig_len, c->signing);
+  return ECDSA_sign(0, c->in.digest, DIGEST_BYTES, c->new_sig, &c->new_sig_len, c->signing);
 }
 
 int lab_verify(Case *c) {
-  return ECDSA_verify(0, c->in.digest, 48, c->in.sig, c->in.sig_len, c->verifying);
+  return ECDSA_verify(0, c->in.digest, DIGEST_BYTES, c->in.sig, c->in.sig_len, c->verifying);
 }
 
 int lab_mul_base(Case *c) {
@@ -184,14 +201,14 @@ int lab_mul_peer(Case *c) {
 
 static int direct_check(Case *c) {
   const EC_GROUP *group = EC_KEY_get0_group(c->local);
-  uint8_t point[97];
-  return lab_keygen(c) && lab_ecdh(c) && !memcmp(c->secret, c->in.expected, 48) &&
+  uint8_t point[POINT_BYTES];
+  return lab_keygen(c) && lab_ecdh(c) && !memcmp(c->secret, c->in.expected, FIELD_BYTES) &&
          lab_verify(c) && lab_sign(c) &&
-         ECDSA_verify(0, c->in.digest, 48, c->new_sig, c->new_sig_len, c->verifying) == 1 &&
+         ECDSA_verify(0, c->in.digest, DIGEST_BYTES, c->new_sig, c->new_sig_len, c->verifying) == 1 &&
          lab_mul_base(c) && EC_POINT_cmp(group, c->out, EC_KEY_get0_public_key(c->local), c->bn_ctx) == 0 &&
          lab_mul_peer(c) && EC_POINT_point2oct(group, c->out, POINT_CONVERSION_UNCOMPRESSED,
-                                               point, sizeof(point), c->bn_ctx) == 97 &&
-         !memcmp(point + 1, c->in.expected, 48);
+                                               point, sizeof(point), c->bn_ctx) == POINT_BYTES &&
+         !memcmp(point + 1, c->in.expected, FIELD_BYTES);
 }
 
 void lab_errors(void) { ERR_print_errors_fp(stderr); }
@@ -208,7 +225,7 @@ int lab_prepare(Case *c, size_t count, int kind) {
     c->empty = calloc(count, sizeof(*c->empty));
     if (!c->empty) return 0;
     for (size_t i = 0; i < count; i++) {
-      c->empty[i] = EC_KEY_new_by_curve_name(NID_secp384r1);
+      c->empty[i] = EC_KEY_new_by_curve_name(CURVE_NID);
       if (!c->empty[i]) return 0;
     }
   } else {
@@ -217,8 +234,8 @@ int lab_prepare(Case *c, size_t count, int kind) {
     for (size_t i = 0; i < count; i++) {
       EVP_MD_CTX *ctx = c->md[i] = EVP_MD_CTX_new();
       if (!ctx) return 0;
-      int ok = kind == 2 ? EVP_DigestSignInit(ctx, NULL, EVP_sha384(), NULL, c->signer)
-                         : EVP_DigestVerifyInit(ctx, NULL, EVP_sha384(), NULL, c->verifier);
+      int ok = kind == 2 ? EVP_DigestSignInit(ctx, NULL, CURVE_MD(), NULL, c->signer)
+                         : EVP_DigestVerifyInit(ctx, NULL, CURVE_MD(), NULL, c->verifier);
       if (ok != 1) return 0;
     }
   }
@@ -238,29 +255,29 @@ int lab_evp_keygen(Case *c) {
 
 int lab_evp_derive(Case *c) {
   size_t n = sizeof(c->secret);
-  return EVP_PKEY_derive(c->derive, c->secret, &n) == 1 && n == 48;
+  return EVP_PKEY_derive(c->derive, c->secret, &n) == 1 && n == FIELD_BYTES;
 }
 
 int lab_evp_sign(Case *c) {
   size_t n = sizeof(c->new_sig);
-  int ok = EVP_PKEY_sign(c->sign, c->new_sig, &n, c->in.digest, 48);
+  int ok = EVP_PKEY_sign(c->sign, c->new_sig, &n, c->in.digest, DIGEST_BYTES);
   c->new_sig_len = (unsigned)n;
   return ok;
 }
 
 int lab_evp_verify(Case *c) {
-  return EVP_PKEY_verify(c->verify, c->in.sig, c->in.sig_len, c->in.digest, 48);
+  return EVP_PKEY_verify(c->verify, c->in.sig, c->in.sig_len, c->in.digest, DIGEST_BYTES);
 }
 
 int lab_do_sign(Case *c) {
-  ECDSA_SIG *sig = ECDSA_do_sign(c->in.digest, 48, c->signing);
+  ECDSA_SIG *sig = ECDSA_do_sign(c->in.digest, DIGEST_BYTES, c->signing);
   if (!sig) return 0;
   ECDSA_SIG_free(sig);
   return 1;
 }
 
 int lab_do_verify(Case *c) {
-  return ECDSA_do_verify(c->in.digest, 48, c->parsed, c->verifying);
+  return ECDSA_do_verify(c->in.digest, DIGEST_BYTES, c->parsed, c->verifying);
 }
 
 int lab_digest_sign(Case *c) {
@@ -294,19 +311,19 @@ static void clear_batch(Case *c) {
 }
 
 int lab_check(Case *c) {
-  uint8_t digest[48];
+  uint8_t digest[DIGEST_BYTES];
   if (!direct_check(c) || !lab_evp_keygen(c) || !lab_evp_derive(c) ||
-      memcmp(c->secret, c->in.expected, 48) ||
+      memcmp(c->secret, c->in.expected, FIELD_BYTES) ||
       !lab_evp_sign(c) ||
-      EVP_PKEY_verify(c->verify, c->new_sig, c->new_sig_len, c->in.digest, 48) != 1 ||
+      EVP_PKEY_verify(c->verify, c->new_sig, c->new_sig_len, c->in.digest, DIGEST_BYTES) != 1 ||
       lab_evp_verify(c) != 1 || !lab_do_sign(c) || lab_do_verify(c) != 1)
     return 0;
   if (!lab_prepare(c, 1, 1) || !lab_generate_only(c) || !EC_KEY_check_key(c->empty[0]))
     return 0;
   clear_batch(c);
   if (!lab_prepare(c, 1, 2) || !lab_digest_sign(c) ||
-      !SHA384(c->msg, sizeof(c->msg), digest) ||
-      ECDSA_verify(0, digest, 48, c->new_sig, c->new_sig_len, c->verifying) != 1)
+      !CURVE_HASH(c->msg, sizeof(c->msg), digest) ||
+      ECDSA_verify(0, digest, DIGEST_BYTES, c->new_sig, c->new_sig_len, c->verifying) != 1)
     return 0;
   clear_batch(c);
   if (!lab_prepare(c, 1, 3) || lab_digest_verify(c) != 1) return 0;

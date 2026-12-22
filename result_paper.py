@@ -6,6 +6,7 @@ from hostinfo import display
 from paper import STYLE, esc, plot
 from results import QueryError
 from report import dependency, identify, timing_change
+from curves import curve_of, curve_title, CURVES
 from suites import timing_boundary, display_order, OPERATIONS, display_name
 
 
@@ -40,7 +41,8 @@ def render_paper(sessions):
     for i, session in enumerate(sessions, 1):
         label = f"S{i}"
         host = session["host"]
-        machine = f"{display(host)} · {host['arch']} · {host['os']} {host.get('kernel','')}"
+        curve = curve_of(session)
+        machine = f"{curve.label} · {display(host)} · {host['arch']} · {host['os']} {host.get('kernel','')}"
         names = []
         for side in ("left","right"):
             b = session["builds"][side]
@@ -56,10 +58,10 @@ def render_paper(sessions):
             continue
         for a,b in zip(session["cpu"],session["wall"],strict=True):
             op = a["operation"]
-            groups[op,machine].append((label,pair,a,b,session["joint"][op]))
+            groups[op,machine,curve.name].append((label,pair,a,b,session["joint"][op]))
     if not groups:
         raise QueryError("HTML requires timings. Use an ASCII report for execution checks.")
-    title = "P-384 operation timings"
+    title = curve_title(sessions) + " operation timings"
     lines = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
              '<meta name="viewport" content="width=device-width,initial-scale=1">',
              """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">""",
@@ -107,13 +109,13 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
     ordered = sorted(groups, key=lambda key: (order.index(key[0]), key[1]))
     if len(ordered) > 1:
         lines.append('<nav aria-label="Workloads">'+"".join(
-            f'<a href="#op{i}">{esc(display_name(op))}</a>' for i,(op,_) in enumerate(ordered))+"</nav>")
-    for i, (op,machine) in enumerate(ordered):
-        group = groups[op,machine]
+            f'<a href="#op{i}">{CURVES[name].label} {esc(display_name(op))}</a>' for i,(op,_,name) in enumerate(ordered))+"</nav>")
+    for i, (op,machine,name) in enumerate(ordered):
+        group = groups[op,machine,name]
         extent = max(1,ceil(max(abs(log2(v)) for _,_,a,_,_ in group for v in a["intervals"]["cross"])))
         scale = 2**extent
         lines += [f'<article id="op{i}"><div class="tag">{esc(machine)}</div><h2>{esc(display_name(op))}</h2>',
-                  f'<p>{esc(timing_boundary(op))}</p>',
+                  f'<p>{esc(timing_boundary(op, CURVES[name]))}</p>',
                   '<p class="scroll-hint">Scroll right for intervals and same-build checks.</p>',
                   f'<div class="scroll" tabindex="0" role="region" aria-label="Timing and checks"><table><thead><tr><th>Session · left / right</th><th>µs/call · left/right<small>CPU then wall</small></th>'
                   f'<th>1/{scale} · 1 · {scale}</th><th>Paired left/right (95%)<small>CPU then wall</small></th><th>Joint decision &amp; checks</th></tr></thead><tbody>']

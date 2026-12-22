@@ -8,8 +8,9 @@ import shutil
 import subprocess
 import sys
 
-from suites import EXTRA, OPERATIONS
-from campaign import FIXTURE, ROOT, collect, command, digest
+from suites import EXTRA, catalog
+from curves import P384, P521, curve_of, pair_curve
+from campaign import ROOT, collect, command, digest
 from sources import git, save, stage
 
 
@@ -21,33 +22,39 @@ def doctor():
                 python=sys.version, tools=versions, missing=[k for k,v in versions.items() if not v])
 
 
-def native_inputs():
+def native_inputs(curve=P384):
     files = {f: digest(ROOT/"native"/f) for f in ("operations.c", "bench.rs", "extended.inc")}
-    files["fixtures.tsv"] = digest(FIXTURE)  # Stable receipt key across corpus versions.
+    files["fixtures.tsv"] = digest(curve.fixture)  # Stable receipt key across corpus versions.
     return files
 
 
-def features(src):
+def features(src, curve):
     include = src/"include/openssl"
     headers = "\n".join((include/(h+".h")).read_text() for h in ("evp","hpke","ecdsa","ec"))
     flags = {"AWS_CHECKS":["EVP_PKEY_check","EVP_PKEY_param_check","EVP_PKEY_public_check"],
-             "B_GENERATE":["EVP_pkey_ec_p384","EVP_PKEY_generate_from_alg",
+             "B_GENERATE":["EVP_pkey_ec_" + curve.name,"EVP_PKEY_generate_from_alg",
                            "EVP_PKEY_from_subject_public_key_info","EVP_PKEY_from_private_key_info"],
              "P1363":["ECDSA_sign_p1363","ECDSA_verify_p1363"],
              "ENCODE":["EC_encode_to_curve_p384_xmd_sha384_sswu"],
              "DHKEM":["EVP_hpke_p384_hkdf_sha384","EVP_kem_dhkem_p384_hkdf_sha384"]}
+    if curve == P521:
+        # These adapters implement P-384-specific primitives.
+        del flags["DHKEM"], flags["ENCODE"]
     return ["-DDYNO_"+key for key,names in flags.items()
             if all(name+"(" in headers for name in names)]
 
 
-def probe(worker, provider, log):
+def probe(worker, provider, log, curve):
+    operations = catalog(curve)
     states = {}
     for op in EXTRA:
-        if OPERATIONS[op]["scope"] not in ("both",provider):
+        if op not in operations:
+            continue
+        if operations[op]["scope"] not in ("both",provider):
             states[op]="different provider"
             continue
         print("Probing", op, file=log, flush=True)
-        proc = subprocess.run([worker,FIXTURE,op,"2","0"],stdout=log,stderr=subprocess.PIPE,text=True)
+        proc = subprocess.run([worker,curve.fixture,op,"2","0"],stdout=log,stderr=subprocess.PIPE,text=True)
         print(proc.stderr, file=log)
         states[op]={0:"supported",3:"not compiled"}.get(proc.returncode,"preflight failed")
         if proc.returncode and "OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE" in proc.stderr:
@@ -55,7 +62,7 @@ def probe(worker, provider, log):
     return states
 
 
-def compile_worker(folder, side, profile, record, jobs):
+def compile_worker(folder, side, profile, record, jobs, curve):
     src = folder/"sources"/side
     build = folder/("build-"+side)
     obj = folder/(side+".o")
@@ -81,7 +88,9 @@ def compile_worker(folder, side, profile, record, jobs):
     if record["repo"] == "libressl":
         settings = dict(CMAKE_BUILD_TYPE="Release", CMAKE_EXPORT_COMPILE_COMMANDS="ON",
                         BUILD_SHARED_LIBS="OFF", ENABLE_ASM="ON")
-    defines = ["-DDYNO_PORTABLE"] if adapter.portable else features(src)
+    defines = ["-DDYNO_PORTABLE"] if adapter.portable else features(src, curve)
+    if curve == P521:
+        defines.append("-DDYNO_P521")
     with (folder/(side+".log")).open("x") as log:
         def run(*args, cwd=None):
             print(json.dumps(list(map(str,args))), file=log, flush=True)
@@ -96,9 +105,10 @@ def compile_worker(folder, side, profile, record, jobs):
         run("clang","-O3","-std=c11","-D_POSIX_C_SOURCE=200809L","-Werror","-Wall",
             "-Wextra",*defines,"-I",src/"include","-c",native/"operations.c","-o",obj)
         run("rustc","--edition","2024","-C","opt-level=3",native/"bench.rs",
+            *(["--cfg", "p521"] if curve == P521 else []),
             *(x for lib in [obj,archive,*runtime] for x in ["-C",f"link-arg={lib}"]),
             "-o",worker)
-        probes = probe(worker, record["repo"], log)
+        probes = probe(worker, record["repo"], log, curve)
     symbols = command("nm", worker)
     defined = set(re.findall(r"^[0-9a-fA-F]+\s+[Tt]\s+_?(\w+)$", symbols, re.M))
     if not {"ECDSA_sign", "EC_POINT_mul"} <= defined:
@@ -110,7 +120,7 @@ def compile_worker(folder, side, profile, record, jobs):
     elif git(src,"write-tree") != record["effective_tree"] or git(src,"diff","--name-only"):
         raise ValueError("Tracked source changed during build")
     record.update(
-        probes=probes, defines=defines, native_inputs=native_inputs(),
+        curve=curve.name, probes=probes, defines=defines, native_inputs=native_inputs(curve),
         link_runtime=runtime, archive=digest(archive), adapter=digest(obj),
         worker_sha256=digest(worker), object_size=worker.stat().st_size,
         section_sizes=command("size",worker).splitlines()[-1].split()[:-1],
@@ -130,10 +140,10 @@ def compile_worker(folder, side, profile, record, jobs):
 
 
 def build_pair(lock, folder, jobs, supplied=None, cache=None):
-    from vectors import CORPUS
-    if not FIXTURE.is_file() or digest(FIXTURE) != CORPUS:
-        raise ValueError("Restore native/public-v2.txt from the same Dyno revision")
     spec = json.loads(lock.read_bytes())
+    curve = curve_of(spec)
+    if not curve.fixture.is_file() or digest(curve.fixture) != curve.corpus:
+        raise ValueError(f"Restore native/{curve.fixture.name} from the same Dyno revision")
     needed = set()
     for side in ("left", "right"):
         arm = spec[side]
@@ -156,7 +166,7 @@ def build_pair(lock, folder, jobs, supplied=None, cache=None):
         raise ValueError("Lock changed during staging")
     for side in ("left","right"):
         print(f"Building {side} side. See {side}.log",file=sys.stderr)
-        compile_worker(folder,side,staged["profile"],staged[side],jobs)
+        compile_worker(folder,side,staged["profile"],staged[side],jobs,curve)
     save(folder/"build.json",staged)
     return staged
 
@@ -165,12 +175,15 @@ def read_workers(lock, build_dir, sides=("left", "right")):
     built=json.loads((build_dir/"build.json").read_bytes())
     if built["lock_sha256"]!=digest(lock):
         raise ValueError("Stale build. Supply the matching lock or build in a fresh directory.")
+    curve = curve_of(json.loads(lock.read_bytes()))
+    if curve != pair_curve(built):
+        raise ValueError("Worker curve differs from the lock. Rebuild the pair.")
     paths={}
     records={}
     for side in sides:
         worker=build_dir/(side+"-worker")
         record=built[side]
-        if record["native_inputs"] != native_inputs():
+        if record["native_inputs"] != native_inputs(curve):
             raise ValueError("Worker source or fixtures changed. Rebuild in a new directory.")
         if digest(worker)!=record["worker_sha256"]:
             raise ValueError(f"{side} worker changed after compilation. Preserve the build "

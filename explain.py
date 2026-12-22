@@ -1,34 +1,41 @@
 """Describe timing boundaries and show the evidence for a selected public API."""
 import json
 
-from local_io import digest
+from curves import CURVES, check_selection
 from report import combined, report_header, timing_change
-from suites import timing_boundary, matches, display_order, in_suite, OPERATIONS, REGISTRY, public_name, display_name
+from suites import timing_boundary, matches, display_order, in_suite, catalog, registry_digest, public_name, display_name
 
 
 def explain(args):
-    selected = {key for key in OPERATIONS if matches(key, args.api)}
+    selected = {key for curve in CURVES.values() for key in catalog(curve)
+                if matches(key, args.api, curve)}
     folder = args.folder
     if folder and not (folder/"registration.json").exists() and (folder/"capture").is_dir():
         folder = folder/"capture"
     evidence = combined(folder, operations=selected) if folder else None
     reg = evidence["cpu"]["registration"] if evidence else None
+    requested = getattr(args, "bench", None)
+    curve = check_selection(requested, reg) if reg else CURVES[requested or "p384"]
+    operations = catalog(curve)
     query = args.api
-    result = dict(registry_sha256=digest(REGISTRY), workloads=[])
+    suite = args.suite
+    if requested and not (reg or query or suite):
+        suite = "libcrypto"
+    result = dict(curve=curve.name, registry_sha256=registry_digest(curve), workloads=[])
     if reg:
         result.update(estimator=evidence["cpu"]["estimator"], registration=reg, raw_sha256=evidence["cpu"]["manifest"]["sha256"]["raw.csv"],
                       exclusion=evidence["exclusion"], peak_load=evidence["peak_load"])
         samples = {clock: {r["operation"]: r for r in evidence[clock]["results"]}
                    for clock in ("cpu", "wall")}
-    for key in display_order(OPERATIONS, args.suite or (reg and reg.get("suite"))):
-        spec = OPERATIONS[key]
-        if not in_suite(spec, args.suite):
+    for key in display_order(operations, suite or (reg and reg.get("suite"))):
+        spec = operations[key]
+        if not in_suite(spec, suite):
             continue
         api = public_name(key)
-        if key not in selected:
+        if not matches(key, query, curve):
             continue
         row = {k: spec[k] for k in ("id", "calls", "tier", "scope", "fixtures")}
-        row["boundary"] = timing_boundary(key)
+        row["boundary"] = timing_boundary(key, curve)
         row["api"] = api
         if reg:
             if key not in reg["cycles"]:
@@ -57,7 +64,8 @@ def explain(args):
         if evidence["exclusion"]:
             lines.append("EXCLUDED | " + evidence["exclusion"])
     else:
-        lines = ["P-384 catalog | check support with ./dyno compare LEFT RIGHT --capabilities"]
+        label = "shared calls" if suite in ("libcrypto", "review") else "catalog"
+        lines = [f"{curve.label} {label} | check support with ./dyno compare LEFT RIGHT --bench {curve.name} --capabilities"]
     def scope(row):
         return "shared" if row["scope"] == "both" else row["scope"]
 
@@ -66,7 +74,7 @@ def explain(args):
         lines += ["", f"{'Suite':12} {'ID':24} {column:20} API or workflow"]
         for row in result["workloads"]:
             lines.append(f"{row['tier']:12} {row['id']:24} {row.get('status', scope(row)):20} {display_name(row['id'])}")
-        lines += ["", "Use ./dyno explain ID for timing details. Add --from DIR to inspect evidence."]
+        lines += ["", f"Use ./dyno explain ID --bench {curve.name} for timing details. Add --from DIR to inspect evidence."]
         return "\n".join(lines)
     for row in result["workloads"]:
         lines += ["", f"{display_name(row['id'])} | {row['id']} | {row['tier']} | {scope(row)}",
@@ -81,7 +89,7 @@ def explain(args):
                 lines.append("Absent from capture.")
             if reg.get("requested") and row["id"] not in reg["requested"]:
                 lines.append("Outside the requested selection.")
-            elif not in_suite(OPERATIONS[row["id"]], reg.get("suite", "core")):
+            elif not in_suite(operations[row["id"]], reg.get("suite", "core")):
                 lines.append("Outside the recorded suite.")
             lines.append("Probes  " + "  ".join(f"{k} {v}" for k, v in probes.items()))
             if "unrecorded" in probes.values():
