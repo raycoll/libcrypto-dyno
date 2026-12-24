@@ -6,6 +6,15 @@ import unittest
 
 
 class AgentCli(unittest.TestCase):
+    def test_preview_conflicts(self):
+        result = subprocess.run(["./dyno", "compare", "a", "b", "--preview",
+                                 "--output", "runs/sign", "--format", "ascii"],
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        diagnostic = result.stderr.splitlines()[-1]
+        self.assertIn("--output", diagnostic)
+        self.assertIn("--format", diagnostic)
+
     def test_verbose_json(self):
         result = subprocess.run(["./dyno", "replay", "--from", ".", "--verbose", "--json"],
                                 text=True, capture_output=True)

@@ -6,6 +6,19 @@ Run the automated checks from the repository root with Python 3.11+ and Git.
 bash ci/check.sh
 ```
 
+## Check the first run
+
+Follow the [quickstart](docs/quickstart.md) from a fresh directory.
+Preview with `--output` and `--format` together. Expect one error naming
+both options and no output directory. Repeat a timed command with
+`P384_DYNO_MEASUREMENT_LOCK` pointing inside a missing directory.
+The command should fail before compiling. Preview should still work.
+
+With a writable lock, replay a completed comparison and its `capture`
+directory. Compare ASCII, Slack, verbose and both JSON timer selections.
+Replay a grid and check the suggested report and pair commands. Replay
+an unfinished comparison and check that no result appears.
+
 ## Check ASCII alignment
 
 Replay a capture with several operations at 80 columns. Check that the

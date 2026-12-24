@@ -135,6 +135,18 @@ class ResultDelivery(unittest.TestCase):
             path.write_bytes(b"!<arch>\n")
         self.command = ["./dyno", "compare", self.left, self.right, "--preview"]
 
+    def test_lock_before_output(self):
+        import os
+        output = self.root / "run"
+        env = dict(os.environ, P384_DYNO_MEASUREMENT_LOCK=str(self.root / "missing" / "lock"))
+        result = subprocess.run(["./dyno", "compare", self.left, self.right,
+                                 "--api", "EVP_PKEY_sign", "--output", output,
+                                 "--cache-dir", self.root / "cache", "--json"],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertFalse(output.exists())
+        self.assertIn("P384_DYNO_MEASUREMENT_LOCK", json.loads(result.stderr.splitlines()[-1])["error"])
+
     def test_closed_result_pipe(self):
         import os
         events = self.root / "events"

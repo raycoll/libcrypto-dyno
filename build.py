@@ -5,6 +5,7 @@ from dispatch import bind_workers, request, validate_dispatch
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -213,6 +214,8 @@ def read_workers(lock, build_dir, sides=("left", "right")):
 
 def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None, requested=None, options=None):
     if build_dir is None:
+        from readiness import check_lock_access
+        check_lock_access()
         build_dir=output.with_name(output.name+".build")
         build_pair(lock,build_dir,jobs)
     paths, records = read_workers(lock, build_dir)
@@ -220,16 +223,15 @@ def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None,
         from interoperability import verify_receipt
         receipt = lock.parent/"check.json"
         if not receipt.is_file():
-            import shlex
             check = shlex.join(["./dyno", "check", "--build", str(build_dir), "--output", str(receipt)])
             raise ValueError(f"Missing interoperability receipt. Run {check} before timing.")
         verify_receipt(json.loads(receipt.read_bytes()), records)
-    from readiness import HostBusy
+    from readiness import HostBusy, LockAccessError
     try:
         collect(output, paths, records, smoke, suite, study_host=study_host, requested=requested,
                 wait_idle=options.wait_idle if options else None)
-    except (HostBusy, KeyboardInterrupt) as exc:
-        if not options or smoke:
+    except (HostBusy, KeyboardInterrupt, LockAccessError) as exc:
+        if not options or (smoke and not isinstance(exc, LockAccessError)):
             raise
         retry = output
         number = 1
@@ -242,7 +244,9 @@ def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None,
         else:
             command.extend(["--lock", str(lock.resolve()), "--build-dir", str(build_dir.resolve())])
         command.extend(["--output", str(retry.resolve()), "--wait-idle", str(options.wait_idle or 60)])
-        if options.mode:
+        if smoke:
+            command.extend(["--mode", "smoke"])
+        elif options.mode:
             command.extend(["--mode", options.mode])
         else:
             command.extend(["--suite", suite])
@@ -256,6 +260,9 @@ def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None,
             command.extend(["--format", options.format])
         elif getattr(options, "verbose", False):
             command.append("--verbose")
+        if isinstance(exc, LockAccessError):
+            raise LockAccessError(f"{exc} After fixing access, reuse this build with "
+                                  f"{shlex.join(command)}") from exc
         cause = HostBusy("interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc))
         cause.command = command
         cause.capture = output if output.exists() else None

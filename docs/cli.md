@@ -22,6 +22,22 @@ Use trusted sources and archives. Building and measuring execute local code.
 Dyno builds Git revisions in separate directories. A path alone means
 `HEAD`. Append `@REF` to select a branch, tag or commit.
 
+## Compare three libraries
+
+With AWS-LC and BoringSSL from the [quickstart](quickstart.md), add
+OpenSSL 3. Preview compares the first input with each later input.
+Remove `--preview` to build and time both pairs.
+
+```sh
+git clone -b openssl-3.5 https://github.com/openssl/openssl.git ../openssl
+./dyno compare ../aws-lc ../boringssl ../openssl \
+  --bench p384 --api EVP_PKEY_sign --wait-idle 180 --preview
+```
+
+Use `--preview` without `--output` or `--format`. To save results,
+replace `--preview` with `--output runs/grid`. Use `--format ascii`
+to print a table.
+
 ## Compare fastp with libcrypto
 
 Pass the local crypto-notes repository root on either side. Dyno builds
@@ -283,7 +299,17 @@ or source revisions.
 ## Replay a session
 
 Python 3.11+ and its standard library suffice. Use your own copy of Dyno
-to read a capture or exported directory without executing the workers.
+to read a saved comparison, capture or export without executing the workers.
+For one pair, pass the directory given to `compare --output` or its
+`capture` subdirectory. For `run --pair`, use its output directory directly.
+For multiple pairs, choose one pair or use `report` for the whole table.
+
+```sh
+./dyno replay --from runs/grid/pair-001
+./dyno report --from runs/grid --format ascii
+```
+
+To inspect the decision in a script, request both timers.
 
 ```sh
 ./dyno replay --from runs/timing --timer both --json
@@ -340,3 +366,11 @@ Dyno uses `~/.p384-dyno-measurement.lock` for both curves so older
 and newer versions can detect overlapping runs. To share a lock with
 other benchmark tools, set `P384_DYNO_MEASUREMENT_LOCK` to the same
 absolute file path for each run.
+
+Before compiling for a measurement, Dyno checks that it can open the
+lock file. It takes the lock only for measurement. If the file is
+unwritable, fix access or set `P384_DYNO_MEASUREMENT_LOCK` consistently
+for all runs. A separate lock per run cannot prevent overlap.
+
+If the OS hides the CPU model, Dyno warns on stderr and records the
+model as unknown. The architecture alone cannot identify the CPU.

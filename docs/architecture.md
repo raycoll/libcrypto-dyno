@@ -11,7 +11,7 @@ Git revisions or static archives + benchmark ID
                 ↓
                 baseline paired with each candidate and its dispatch
                 ↓
-        lock → cache or build → worker per input
+        source lock → cache or build → worker per input
                                ├─ libcrypto → operations.c
                                └─ fastp → bench/mac/small.c + fastp.c
                                         ↓
@@ -33,7 +33,10 @@ Git revisions or static archives + benchmark ID
   `evidence.py` rejects mismatched registrations, corpora and catalogs.
 
 - `dyno` dispatches commands. `compare.py` resolves input choices and
-  coordinates the two sides.
+  coordinates the two sides. `readiness.py` checks measurement lock
+  access before compilation. `campaign.py` takes the lock at measurement.
+  For replay, `results.py` selects the capture of a single comparison
+  or passes a direct capture to the same evidence verifier.
 - `dispatch.py` reads runtime settings from explicit inputs. Workers
   share a build across settings. After a cache hit or build, Dyno records
   the observed CPU mask and checks it again at worker startup.

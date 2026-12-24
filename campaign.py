@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import os
-from pathlib import Path
+from functools import cache
 import platform
 import subprocess
 import time
@@ -14,8 +14,14 @@ import progress
 from local_io import ROOT, FIXTURE, digest
 from measurement import FIXTURES_PER_CYCLE, schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
 from curves import pair_curve
+from readiness import measurement_lock
 from dispatch import worker_command
 from suites import workload_cycles, registry_digest, has_fastp
+
+
+@cache
+def warn_unknown_cpu():
+    print("CPU model unavailable. The capture will show an unknown model.", file=sys.stderr)
 
 
 def timestamp():
@@ -44,6 +50,9 @@ def collect(output, paths, records, smoke=False, suite="core", *,
     else:
         from hostinfo import linux
         host.update(linux(host["arch"], study_host))
+    cpu = host.get("machdep.cpu.brand_string", host.get("cpu", "unknown"))
+    if cpu == "unknown" or cpu.endswith("(model unknown)"):
+        warn_unknown_cpu()
     curve = pair_curve(records)
     fixture = curve.fixture
     if digest(fixture) != curve.corpus:
@@ -68,8 +77,7 @@ def collect(output, paths, records, smoke=False, suite="core", *,
             raise ValueError("preflight failed")
     runs = list(schedule(cycles, rounds, seed))
     raw = output/"raw.csv"
-    lockpath = Path(os.getenv("P384_DYNO_MEASUREMENT_LOCK", Path.home()/".p384-dyno-measurement.lock"))
-    with lockpath.open("a") as lock:
+    with measurement_lock() as lock:
         if not smoke and wait_idle is not None:
             from readiness import acquire
             reg["start_load"] = acquire(lock, host, wait_idle)

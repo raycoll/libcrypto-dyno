@@ -10,7 +10,7 @@ import sys
 import tempfile
 import progress
 from providers import ADAPTERS
-from readiness import HostBusy
+from readiness import HostBusy, check_lock_access
 from dispatch import operands, request, worker_command
 
 from public_inputs import resolve
@@ -79,9 +79,10 @@ require --fetch. Static archives need matching headers.""",
                            help="apply a local Git diff in the isolated source build")
         group.add_argument(f"--{side}-bignum", metavar="DIR@REF",
                            help="import a local s2n-bignum revision into AWS-LC")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--preview", action="store_true", help="resolve inputs without building or saving")
-    mode.add_argument("--output", type=Path, help="fresh directory for lock, build and capture")
+    parser.add_argument("--preview", action="store_true",
+                        help="resolve inputs only. Omit --output and --format")
+    parser.add_argument("--output", type=Path,
+                        help="new directory for builds and results. Replay with ./dyno replay --from DIR")
     parser.add_argument("--capabilities", action="store_true",
                         help="build and check each input, then list supported calls without timing")
     timing_options(parser)
@@ -350,6 +351,10 @@ def compare(args):
 
     output = args.output or Path("runs") / datetime.now(timezone.utc).strftime("pair-%Y%m%dT%H%M%S%fZ")
     output = output.resolve()
+    if output.exists():
+        raise FileExistsError(f"Output already exists: {output}. Choose a new directory.")
+    if not args.capabilities:
+        check_lock_access()
     output.mkdir(parents=True, exist_ok=False)
     cache = args.cache_dir or (DEFAULT if inputs and not args.no_cache else None)
     check = args.capabilities or multiple or not smoke or args.mode or args.api

@@ -15,6 +15,31 @@ class QueryError(ValueError):
     """The requested filters or report options cannot select a result."""
 
 
+def replay_folder(root):
+    """Accept the output of one compare without searching for a replacement capture."""
+    evidence = ("manifest.json", "registration.json", "raw.csv", "host.jsonl")
+    if not root.is_dir() or any((root / name).exists() for name in evidence):
+        return root
+    pairs = sorted(p for p in root.glob("pair-[0-9]*") if p.is_dir())
+    if pairs:
+        pair = next((p for p in pairs if (p / "capture/manifest.json").is_file()), None)
+        if pair is None:
+            raise FileNotFoundError(f"No completed pair captures in {root}.")
+        table = shlex.join(["./dyno", "report", "--from", str(root), "--format", "ascii"])
+        example = shlex.join(["./dyno", "replay", "--from", str(pair / "capture")])
+        raise FileNotFoundError(f"Choose one pair in {root}. For the table, run {table}. "
+                                f"To replay {pair.name}, run {example}.")
+    if (root / "lock.json").is_file():
+        capture = root / "capture"
+        if (capture / "manifest.json").is_file():
+            return capture
+        message = f"No completed capture in {root}."
+        if (root / "build/build.json").is_file():
+            message += f" Saved build: {root / 'build'}."
+        raise FileNotFoundError(message)
+    return root
+
+
 def folders(root):
     if not root.is_dir():
         raise FileNotFoundError(f"No directory {root}. Use --from DIR or run compare first.")

@@ -48,6 +48,18 @@ class Evidence(unittest.TestCase):
         self.assertEqual(json.loads(run.stdout), {"sessions": []})
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 2)
 
+    def test_replay_comparison(self):
+        import subprocess
+        capture = self.root / "capture"
+        capture.mkdir()
+        for name in ("registration.json", "manifest.json", "raw.csv", "host.jsonl"):
+            (self.root/name).rename(capture/name)
+        (self.root/"lock.json").write_text("{}")
+        command = ["./dyno", "replay", "--timer", "both", "--json", "--from"]
+        result = subprocess.run([*command, self.root], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, subprocess.check_output([*command, capture]))
+
     def test_explain_pair_root(self):
         from types import SimpleNamespace
         from explain import explain

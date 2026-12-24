@@ -2,6 +2,7 @@
 import fcntl
 import math
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -10,6 +11,29 @@ import time
 
 class HostBusy(Exception):
     series = None
+
+
+class LockAccessError(ValueError):
+    """The lock file could not be opened, independent of contention."""
+
+
+def measurement_lock(*, before_build=False):
+    override = os.environ.get("P384_DYNO_MEASUREMENT_LOCK")
+    path = Path(override) if override is not None else Path.home() / ".p384-dyno-measurement.lock"
+    try:
+        return path.open("a")
+    except OSError as exc:
+        stage = "No build started." if before_build else "Measurement did not start."
+        raise LockAccessError(
+            f"Cannot open {path} for writing ({exc.strerror}). {stage} "
+            "Set P384_DYNO_MEASUREMENT_LOCK to the same writable absolute path "
+            "for all Dyno runs on this host."
+        ) from exc
+
+
+def check_lock_access():
+    # Release the descriptor immediately. Only the measurement takes the lock.
+    measurement_lock(before_build=True).close()
 
 
 def thermal_limit(text):
