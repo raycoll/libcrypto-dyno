@@ -310,9 +310,11 @@ def execute(args):
                 args.lock = args.pair / "lock.json"
                 args.build_dir = args.pair / "build"
             from curves import check_selection
-            curve = check_selection(args.bench, json.loads(args.lock.read_bytes()))
+            from suites import fastp_lock
+            lock = json.loads(args.lock.read_bytes())
+            curve = check_selection(args.bench, lock)
             note = validate(json.loads(args.host.read_bytes())) if args.host else None
-            suite, smoke, requested = timing_request(args, curve=curve)
+            suite, smoke, requested = timing_request(args, curve=curve, fastp=fastp_lock(lock))
             progress.emit("measuring", output=str(args.output))
             measure(args.lock, args.output, args.build_dir, smoke, args.jobs, suite,
                     study_host=note, requested=requested, options=args)

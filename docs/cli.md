@@ -14,12 +14,42 @@ if any tool is missing. Check which tools your build needs below.
 | Library | Additional requirements |
 | --- | --- |
 | AWS-LC or BoringSSL | CMake, Go and clang++ |
+| fastp | Git, `ar`, [crypto-notes 000002](https://github.com/anthropics/crypto-notes/tree/a9d52cd52f439085d5bcb306a8c318cd258878e9/notes/000002-fast-p521-p384) with the small C adapter |
 | OpenSSL 3 | Configure and the EC API enabled |
 | LibreSSL | CMake and portable release sources with generated headers |
 
 Use trusted sources and archives. Building and measuring execute local code.
 Dyno builds Git revisions in separate directories. A path alone means
 `HEAD`. Append `@REF` to select a branch, tag or commit.
+
+## Compare fastp with libcrypto
+
+Pass the local crypto-notes repository root on either side. Dyno builds
+the committed C implementation and assembly with the note's `bench/mac`
+adapter and automatic CPU dispatch. The example uses the tested revision
+on Apple silicon. Use the default build profile and commit any edits first.
+
+```sh
+note=../crypto-notes@a9d52cd52f439085d5bcb306a8c318cd258878e9
+./dyno compare ../aws-lc "$note" --bench p521 --capabilities --output runs/pair521
+./dyno run --pair runs/pair521 --mode review --output runs/p521
+./dyno explain fastp_sign --from runs/p521
+```
+
+Use `--bench p384` for P-384. To time one row, add `--api` with its ID or
+either function name. Each row measures a complete task with different
+API costs on each side.
+
+| ID | libcrypto | fastp |
+| --- | --- | --- |
+| `ecdsa_raw_sign` | `ECDSA_do_sign` and free the signature | Randomness, SHAKE256 nonce derivation and `fastp_sign` |
+| `ecdsa_raw_verify` | `ECDSA_do_verify` with parsed inputs | `fastp_verify` with raw coordinates and fixed-width signature |
+| `keygen_encode` | Allocate, `EC_KEY_generate_key`, `EC_POINT_point2oct`, free | Draw a scalar and call `fastp_public_key` for raw coordinates |
+| `ecdh_decode` | `EC_POINT_oct2point` and `ECDH_compute_key` | Draw a seed and call `fastp_ecdh` on raw coordinates |
+
+Signing and verification start with a digest and exclude DER conversion.
+ECDH includes peer validation and returns the shared x coordinate without
+a KDF. These timings cannot predict EVP or TLS performance.
 
 ## Choose a benchmark
 
@@ -193,15 +223,17 @@ omitting `--timer both` gives CPU diagnostics alone. See
 ./dyno replay --from runs/share
 ```
 
-Export writes a local copy. Review host and build identifiers before
-sharing. To package samples in a ZIP, use the following command.
+Export writes a local copy. The `--public` option omits local paths.
+Before sharing, review host details, commit visibility and distribution
+rights. To package samples in a ZIP, run
 
 ```sh
 ./dyno report --from runs/timing --format bundle --public --output runs/evidence.zip
 ```
 
-After extraction, point `replay --from` at `sessions/session-0001/`
-inside the bundle. See the [file formats](../schemas/README.md) for
+Check `./dyno --version` against the reader named in the ZIP's
+`README.txt`. Version 1.0.0 cannot replay fastp captures. After extraction,
+point `replay --from` at `sessions/session-0001/` inside the bundle. See the [file formats](../schemas/README.md) for
 structured inputs and outputs.
 
 ## Avoid overlapping runs

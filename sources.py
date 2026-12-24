@@ -58,6 +58,10 @@ def validate(spec, supplied=None):
         provider = spec["sources"][arm["source"]]["repo"]
         if provider not in ADAPTERS:
             raise ValueError("Each side needs a libcrypto source")
+        if provider == "fastp":
+            source = spec["sources"][arm["source"]]
+            if spec["profile"] != "default" or any(k in source for k in ("patch", "patch_sha256", "url")):
+                raise ValueError("Use a local crypto-notes checkout at a committed revision with the default profile")
         if "bignum" in arm:
             dep = arm["bignum"]
             if provider != "aws-lc" or dep["mode"] not in ("import", "vendored"):
@@ -216,7 +220,11 @@ def stage(lock, output, supplied=None, sides=("left", "right")):
         key = arm["source"]
         src = spec["sources"][key]
         dest = output / side
-        checkout(paths[key], src, dest)
+        if src["repo"] == "fastp":
+            from fastp import stage_note
+            stage_note(paths[key], src, dest)
+        else:
+            checkout(paths[key], src, dest)
         receipt = dict(repo=src["repo"], commit=src["commit"], effective_tree=src["tree"])
         if "patch_sha256" in src:
             patch = Path(paths["patch:"+key]).read_bytes()

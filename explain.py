@@ -3,11 +3,11 @@ import json
 
 from curves import CURVES, check_selection
 from report import combined, report_header, timing_change
-from suites import timing_boundary, matches, display_order, in_suite, catalog, registry_digest, public_name, display_name
+from suites import FASTP, has_fastp, timing_boundary, matches, display_order, in_suite, catalog, registry_digest, public_name, display_name
 
 
 def explain(args):
-    selected = {key for curve in CURVES.values() for key in catalog(curve)
+    selected = {key for curve in CURVES.values() for fastp in (False, True) for key in catalog(curve, fastp)
                 if matches(key, args.api, curve)}
     folder = args.folder
     if folder and not (folder/"registration.json").exists() and (folder/"capture").is_dir():
@@ -16,12 +16,13 @@ def explain(args):
     reg = evidence["cpu"]["registration"] if evidence else None
     requested = getattr(args, "bench", None)
     curve = check_selection(requested, reg) if reg else CURVES[requested or "p384"]
-    operations = catalog(curve)
+    fastp = has_fastp(reg["builds"]) if reg else bool(selected and selected <= FASTP.keys())
+    operations = catalog(curve, fastp)
     query = args.api
     suite = args.suite
     if requested and not (reg or query or suite):
         suite = "libcrypto"
-    result = dict(curve=curve.name, registry_sha256=registry_digest(curve), workloads=[])
+    result = dict(curve=curve.name, registry_sha256=registry_digest(curve, fastp), workloads=[])
     if reg:
         result.update(estimator=evidence["cpu"]["estimator"], registration=reg, raw_sha256=evidence["cpu"]["manifest"]["sha256"]["raw.csv"],
                       exclusion=evidence["exclusion"], peak_load=evidence["peak_load"])

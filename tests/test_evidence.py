@@ -220,6 +220,8 @@ class Evidence(unittest.TestCase):
                                  "--public","--output",output], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(output) as archive:
+            version = subprocess.check_output(["./dyno", "--version"], text=True).strip()
+            self.assertIn(version, archive.read("README.txt").decode())
             self.assertFalse(any(b"private review note" in archive.read(k) for k in archive.namelist()))
             archive.extractall(self.root/"read")
         reader = self.root/"read"

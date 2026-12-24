@@ -16,14 +16,17 @@ from sources import git, save, stage
 
 def doctor():
     names = ["git", "bash", "python3", "rustc", "go", "cmake", "make",
-             "perl", "clang", "clang++", "nm", "size"]
+             "perl", "clang", "clang++", "nm", "size", "ar"]
     versions = {name: shutil.which(name) for name in names}
     return dict(machine=platform.machine(), system=platform.system(),
                 python=sys.version, tools=versions, missing=[k for k,v in versions.items() if not v])
 
 
-def native_inputs(curve=P384):
+def native_inputs(curve=P384, repo=None):
     files = {f: digest(ROOT/"native"/f) for f in ("operations.c", "bench.rs", "extended.inc")}
+    if repo == "fastp":
+        files = {f: digest(ROOT/"native"/f) for f in ("fastp.c", "bench.rs")}
+    files["input.h"] = digest(ROOT/"native/input.h")
     files["fixtures.tsv"] = digest(curve.fixture)  # Stable receipt key across corpus versions.
     return files
 
@@ -88,48 +91,57 @@ def compile_worker(folder, side, profile, record, jobs, curve):
     if record["repo"] == "libressl":
         settings = dict(CMAKE_BUILD_TYPE="Release", CMAKE_EXPORT_COMPILE_COMMANDS="ON",
                         BUILD_SHARED_LIBS="OFF", ENABLE_ASM="ON")
-    defines = ["-DDYNO_PORTABLE"] if adapter.portable else features(src, curve)
+    fastp = adapter.build_system == "fastp"
+    defines = [] if fastp else (["-DDYNO_PORTABLE"] if adapter.portable else features(src, curve))
     if curve == P521:
         defines.append("-DDYNO_P521")
     with (folder/(side+".log")).open("x") as log:
         def run(*args, cwd=None):
             print(json.dumps(list(map(str,args))), file=log, flush=True)
             subprocess.run(args, cwd=cwd, check=True, env=environ, stdout=log, stderr=subprocess.STDOUT)
-        if not supplied and adapter.build_system == "configure":
+        if fastp:
+            from fastp import compile_fastp
+            settings = compile_fastp(src, archive, obj, defines, run)
+        elif not supplied and adapter.build_system == "configure":
             from providers import configure_openssl
             settings = configure_openssl(src, build, jobs, run)
         elif not supplied:
             run("cmake","-G","Unix Makefiles","-S",src,"-B",build,
                 *(f"-D{k}={v}" for k,v in settings.items()))
             run("cmake","--build",build,"--target","crypto","--parallel",str(jobs))
-        run("clang","-O3","-std=c11","-D_POSIX_C_SOURCE=200809L","-Werror","-Wall",
+        if not fastp:
+            run("clang","-O3","-std=c11","-D_POSIX_C_SOURCE=200809L","-Werror","-Wall",
             "-Wextra",*defines,"-I",src/"include","-c",native/"operations.c","-o",obj)
         run("rustc","--edition","2024","-C","opt-level=3",native/"bench.rs",
+            *(["--cfg", "fastp"] if fastp else []),
             *(["--cfg", "p521"] if curve == P521 else []),
             *(x for lib in [obj,archive,*runtime] for x in ["-C",f"link-arg={lib}"]),
             "-o",worker)
-        probes = probe(worker, record["repo"], log, curve)
+        probes = {} if fastp else probe(worker, record["repo"], log, curve)
     symbols = command("nm", worker)
     defined = set(re.findall(r"^[0-9a-fA-F]+\s+[Tt]\s+_?(\w+)$", symbols, re.M))
-    if not {"ECDSA_sign", "EC_POINT_mul"} <= defined:
+    required = {"fastp_sign", "fastp_ecdh", "fastp_verify", "fastp_public_key"} if fastp else {"ECDSA_sign", "EC_POINT_mul"}
+    if not required <= defined:
         raise ValueError("Required symbols absent from worker")
     if supplied:
         from supplied import inspect
         if inspect(archive, src/"include") != record:
             raise ValueError("Archive or headers changed during linking")
-    elif git(src,"write-tree") != record["effective_tree"] or git(src,"diff","--name-only"):
+    elif not fastp and (git(src,"write-tree") != record["effective_tree"] or git(src,"diff","--name-only")):
         raise ValueError("Tracked source changed during build")
     record.update(
-        curve=curve.name, probes=probes, defines=defines, native_inputs=native_inputs(curve),
+        curve=curve.name, probes=probes, defines=defines, native_inputs=native_inputs(curve, record["repo"]),
         link_runtime=runtime, archive=digest(archive), adapter=digest(obj),
         worker_sha256=digest(worker), object_size=worker.stat().st_size,
         section_sizes=command("size",worker).splitlines()[-1].split()[:-1],
         toolchain=[command("clang","--version").splitlines()[0],
                    command("rustc","-Vv")],
         headers={p.name:digest(p) for p in sorted((src/"include/openssl").glob("*.h"))},
-        dispatch="unknown")
+        dispatch=command(worker, curve.fixture, "dispatch") if fastp else "unknown")
     if not supplied:
         record["settings"] = settings
+        if fastp:
+            return worker
         if adapter.build_system == "configure":
             record["toolchain"].append(command("make","--version").splitlines()[0])
             record["checksums"] = {"configdata.pm":digest(build/"configdata.pm")}
@@ -183,7 +195,7 @@ def read_workers(lock, build_dir, sides=("left", "right")):
     for side in sides:
         worker=build_dir/(side+"-worker")
         record=built[side]
-        if record["native_inputs"] != native_inputs(curve):
+        if record["native_inputs"] != native_inputs(curve, record["repo"]):
             raise ValueError("Worker source or fixtures changed. Rebuild in a new directory.")
         if digest(worker)!=record["worker_sha256"]:
             raise ValueError(f"{side} worker changed after compilation. Preserve the build "

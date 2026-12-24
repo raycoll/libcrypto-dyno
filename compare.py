@@ -13,7 +13,7 @@ from providers import ADAPTERS
 
 from public_inputs import resolve
 from sources import git, plan, save
-from suites import timing_options, timing_output, timing_request
+from suites import FASTP, check_api_suite, fastp_lock, timing_options, timing_output, timing_request
 
 
 SIGN_EXAMPLE = "./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --wait-idle 180"
@@ -32,6 +32,7 @@ Two paths check P-384 execution. Use --bench p384 or --bench p521 for
 quick timing of shared calls. Add --api NAME to time a specific call.
 Use --preview to inspect inputs or --capabilities to build and list calls.
 --wait-idle bounds the readiness wait after setup, not total runtime.
+Use a crypto-notes checkout for fastp (four shared workflows).
 Use trusted builds. Git inputs exclude uncommitted edits. Public reviews
 require --fetch. Static archives need matching headers.""",
         epilog="See docs/cli.md for archive inputs, patches and saved runs.")
@@ -291,8 +292,14 @@ def compare(args):
     if args.jobs < 1:
         raise ValueError("jobs must be positive")
     host = validate(json.loads(args.host.read_bytes())) if args.host else None
-    suite, smoke, requested = timing_request(args)
+    if args.api and args.suite and args.suite != "smoke":
+        check_api_suite(args.suite)
     plans = resolve_pairs(args)
+    types = {fastp_lock(pair.spec) for pair in plans}
+    if len(types) != 1:
+        raise ValueError("Put fastp first to compare it with several libraries using the same four workflows.")
+    fastp = types.pop()
+    suite, smoke, requested = timing_request(args, fastp=fastp)
     reference = None
     reports = []
     if args.preview:
@@ -311,6 +318,8 @@ def compare(args):
         if not smoke and suite in ("libcrypto", "review"):
             action = "quick timing" if suite == "libcrypto" else "full timing"
         selection = ", ".join(requested) if requested else f"{suite} suite"
+        if fastp and not requested:
+            selection = ", ".join(FASTP)
         scope = "one build against itself | " if args.single_input else ""
         return f"Preview | {scope}{action} | {selection}\n{preview}"
 

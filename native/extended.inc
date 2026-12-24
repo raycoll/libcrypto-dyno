@@ -231,8 +231,27 @@ static int hpke_check(Case *c) {
 }
 #endif
 
+static int keygen_encode(Case *c) {
+  EC_KEY *key = EC_KEY_new();
+  int ok = key && EC_KEY_set_group(key, c->group) && EC_KEY_generate_key(key) &&
+           EC_POINT_point2oct(c->group, EC_KEY_get0_public_key(key),
+                              POINT_CONVERSION_UNCOMPRESSED, c->encoded,
+                              POINT_BYTES, c->bn_ctx) == POINT_BYTES;
+  EC_KEY_free(key);
+  return ok;
+}
+
+static int ecdh_decode(Case *c) {
+  return EC_POINT_oct2point(c->group, c->out, c->in.peer_q, POINT_BYTES, c->bn_ctx) &&
+         ECDH_compute_key(c->secret, FIELD_BYTES, c->out, c->local, NULL) == FIELD_BYTES;
+}
+
 Operation lab_select(const char *name) {
 #define OP(fn) if (!strcmp(name,#fn)) return fn
+  OP(keygen_encode);
+  OP(ecdh_decode);
+  if (!strcmp(name, "ecdsa_raw_sign")) return lab_do_sign;
+  if (!strcmp(name, "ecdsa_raw_verify")) return lab_do_verify;
   OP(stream_sign);
   OP(stream_verify);
   OP(key_check_public);
@@ -374,5 +393,7 @@ int lab_extra_prepare(Case *c, Operation op, size_t count) {
     return b_dhkem_decap(c) && !memcmp(c->secret,shared,48);
   }
 #endif
+  if (op == ecdh_decode)
+    return op(c) && !memcmp(c->secret, c->in.expected, FIELD_BYTES);
   return op(c)==1;
 }

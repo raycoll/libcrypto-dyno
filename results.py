@@ -35,7 +35,7 @@ def identity(build):
 
 
 def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filter=None):
-    selected = {k for curve in CURVES.values() for k,v in catalog(curve).items()
+    selected = {k for curve in CURVES.values() for fastp in (False, True) for k,v in catalog(curve, fastp).items()
                 if in_suite(v, suite) and matches(k, api, curve)}
     if not selected:
         scope = f" in suite {suite}" if suite else ""

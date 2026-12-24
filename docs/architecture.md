@@ -1,7 +1,7 @@
 # How a comparison runs
 
 `--bench` selects a benchmark by ID. Each current ID names a curve and
-its catalog of workloads. `--api` narrows the selection within that catalog.
+its public fixtures. The pair selects a workload catalog. `--api` filters that catalog.
 Workers are specific to a curve and a library build. The source lock
 pins the curve before worker lookup. A cache hit must match the
 curve, library, headers, toolchain and native inputs.
@@ -9,7 +9,9 @@ curve, library, headers, toolchain and native inputs.
 ```text
 Git revisions or static archives + benchmark ID
                 ↓
-        lock → cache or build → left and right workers
+        lock → cache or build → worker per input
+                               ├─ libcrypto → operations.c
+                               └─ fastp → bench/mac/small.c + fastp.c
                                         ↓
   public vectors → independent checks and signature exchange
                                         ↓
@@ -33,7 +35,12 @@ Git revisions or static archives + benchmark ID
 - `sources.py` locks Git revisions and stages their contents.
   [The local pair example](../examples/local-pair.json) shows a source
   specification for `plan`. `build.py` compiles the workers.
-- `native/operations.c` calls the library. `native/bench.rs` times batches.
+- `fastp.py` stages the required blobs from the locked Git tree. A pair
+  containing fastp uses a separate four-row catalog and registry digest.
+  Each worker checks the public fixtures. The workers exchange fresh
+  signatures in both directions and reject a flipped digest. Conversion
+  between fixed-width signatures and DER happens outside timing.
+- `native/operations.c` calls libcrypto. `native/bench.rs` times batches.
   Both sides compile for the same curve, with no selection in the timed loop.
 - `measurement.py` defines the schedule and paired estimates.
   `report.py` reads saved measurements so [replay](cli.md#replay-a-session)

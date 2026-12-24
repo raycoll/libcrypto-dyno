@@ -8,7 +8,8 @@ import platform
 import subprocess
 import tempfile
 
-from build import native_inputs
+from build import native_inputs, read_workers
+from suites import has_fastp
 from campaign import ROOT, digest
 from sources import save
 
@@ -79,8 +80,58 @@ def verify_receipt(receipt, records):
                 raise ValueError(f"Interoperability mismatch for {side} {field}. Recheck the pair.")
         required = dict(verified_by=peer, answers=135, fresh_signatures=60,
                         peer_positive_checks=120, peer_changed_digest_rejections=120)
+        if has_fastp(records):
+            required = dict(verified_by=peer, answers=15, fresh_signatures=15,
+                            peer_positive_checks=15, peer_changed_digest_rejections=15)
         if any(checked.get(k) != v for k, v in required.items()):
             raise ValueError(f"Incomplete {side} interoperability check. Recheck the pair.")
+
+
+def exchange_workers(build, curve, rows):
+    """Cross-check public signatures through each worker's own native API."""
+    from public_points import sequence
+    from vectors import der_integer
+
+    paths, records = read_workers(build/"sources.lock.json", build)
+    report = dict(curve=curve.name, corpus=curve.corpus, reference=digest(Path(__file__)),
+                  scope="Public ECDH answers and fresh ECDSA signatures through both workers",
+                  fixtures=len(rows))
+    for side, worker in paths.items():
+        rec = records[side]
+        archive = build/("build-"+side)/ADAPTERS[rec["repo"]].archive
+        if rec.get("origin") == "supplied":
+            archive = build/"sources"/side/"libcrypto.a"
+        require(digest(archive) == rec["archive"], "Changed worker archive")
+        checked = subprocess.check_output([worker, curve.fixture, "check"], text=True)
+        require(checked.strip() == "15 fixtures passed", "Missing worker checks")
+
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        for side, peer in (("left", "right"), ("right", "left")):
+            rec = records[side]
+            signed = subprocess.check_output([paths[side], curve.fixture, "emit"], text=True)
+            payload = []
+            for line, row, hex_sig in zip(curve.fixture.read_text().splitlines(), rows,
+                                          signed.splitlines(), strict=True):
+                signature = bytes.fromhex(hex_sig)
+                if rec["repo"] == "fastp":
+                    w = curve.width
+                    require(len(signature) == 2*w, "Wrong fixed-width signature")
+                    signature = sequence(der_integer(signature[:w].hex()) +
+                                         der_integer(signature[w:].hex()))
+                _, _, public, h, _ = row
+                verify(curve, public, h, signature)
+                payload.append(line.rsplit("\t", 1)[0] + "\t" + signature.hex())
+            fixture = Path(tmp)/(side + ".tsv")
+            fixture.write_text("\n".join(payload) + "\n")
+            checked = subprocess.check_output([paths[peer], fixture, "confirm"], text=True)
+            require(checked.strip() == "15 signatures passed", "Missing peer checks")
+            identity = {k: rec[k] for k in ("repo", "archive", "worker_sha256", "commit",
+                                             "origin", "headers_sha256") if k in rec}
+            report[side] = dict(**identity, verified_by=peer, answers=len(rows),
+                                fresh_signatures=len(payload), peer_positive_checks=len(payload),
+                                peer_changed_digest_rejections=len(payload))
+    verify_receipt(report, records)
+    return report
 
 
 def exchange(build,output):
@@ -89,6 +140,9 @@ def exchange(build,output):
     meta=json.loads((build/"build.json").read_bytes())
     curve = pair_curve(meta)
     rows=read_vectors(curve)
+    if has_fastp(meta):
+        save(output, exchange_workers(build, curve, rows))
+        return
     report=dict(curve=curve.name,corpus=curve.corpus,reference=digest(Path(__file__)),probe_source=digest(ROOT/"native/exchange.c"),
                 scope="Untimed probes against worker archives, public inputs only",fixtures=len(rows))
     with tempfile.TemporaryDirectory(dir=build) as tmp:

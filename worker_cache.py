@@ -64,7 +64,7 @@ def environment(supplied, repo, curve):
     tools = {"clang":["--version"], "rustc":["-Vv"], "nm":None, "size":None}
     if not supplied:
         tools.update({"clang++":["--version"], "go":["version"], "cmake":["--version"],
-                      "make":["--version"], "perl":["-v"], "git":["--version"]})
+                      "make":["--version"], "perl":["-v"], "git":["--version"], "ar":None})
     versions = {}
     for name, flags in tools.items():
         if name not in ADAPTERS[repo].tools(supplied):
@@ -72,8 +72,8 @@ def environment(supplied, repo, curve):
         path = Path(shutil.which(name)).resolve()
         versions[name] = [str(path), digest(path), command(name,*flags) if flags else None]
     return dict(host=[platform.system(), platform.machine(), platform.release()],
-                environment=fingerprint(settings), tools=fingerprint(versions), native=native_inputs(curve),
-                recipes={f:digest(ROOT/f) for f in ("build.py","worker_cache.py","sources.py",
+                environment=fingerprint(settings), tools=fingerprint(versions), native=native_inputs(curve, repo),
+                recipes={f:digest(ROOT/f) for f in ("build.py","fastp.py","worker_cache.py","sources.py",
                                                     "curves.py","providers.py","supplied.py","suites.py",
                                                     "operations.json","operations-p521.json")})
 
@@ -146,7 +146,8 @@ def compile_entry(cache, dest, key, lock, side, supplied, jobs, output, lock_has
             raise ValueError("Build environment changed during compilation")
         entry = work/"entry"
         entry.mkdir()
-        shutil.copytree(src/"include"/"openssl", entry/"include"/"openssl", symlinks=True)
+        if record["repo"] != "fastp":
+            shutil.copytree(src/"include"/"openssl", entry/"include"/"openssl", symlinks=True)
         for path, name in [(worker,"worker"), (archive,"libcrypto.a"), (work/(side+".o"),"adapter.o"),
                            (work/(side+".log"),"build.log")]:
             path.rename(entry/name)
@@ -167,7 +168,8 @@ def compile_entry(cache, dest, key, lock, side, supplied, jobs, output, lock_has
 def materialize(entry, data, output, side):
     record = data["record"]
     src = output/"sources"/side
-    shutil.copytree(entry/"include", src/"include")
+    if record["repo"] != "fastp":
+        shutil.copytree(entry/"include", src/"include")
     build = output/("build-"+side)
     archive = src/"libcrypto.a" if record.get("origin")=="supplied" else (
         build/ADAPTERS[record["repo"]].archive)

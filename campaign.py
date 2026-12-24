@@ -14,7 +14,7 @@ import progress
 from local_io import ROOT, FIXTURE, digest
 from measurement import schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
 from curves import pair_curve
-from suites import workload_cycles, registry_digest
+from suites import workload_cycles, registry_digest, has_fastp
 
 
 def timestamp():
@@ -49,11 +49,14 @@ def collect(output, paths, records, smoke=False, suite="core", *,
         raise ValueError("Fixture changed before measurement")
     cycles = workload_cycles(suite, records, smoke, requested)
     rounds, seed = (2 if smoke else ROUNDS), SEED
-    reg = dict(curve=curve.name, version=2, registered=timestamp(), host=host, builds=records, primary="sign" if suite=="core" else None, suite=suite,
+    fastp = has_fastp(records)
+    reg = dict(curve=curve.name, version=2, registered=timestamp(), host=host, builds=records, primary="sign" if suite=="core" and not fastp else None, suite=suite,
                smoke=smoke, rounds=rounds, cycles=cycles, seed=seed, controls=CONTROL,
                margin=MARGIN, bootstrap=DRAWS, block=2, fixture_sha256=curve.corpus,
-               collector_sha256=digest(__file__), registry_sha256=registry_digest(curve),
-               source={f:digest(ROOT/"native"/f) for f in ("operations.c","bench.rs","extended.inc")})
+               collector_sha256=digest(__file__), registry_sha256=registry_digest(curve, fastp),
+               source={f:digest(ROOT/"native"/f) for f in ("operations.c","bench.rs","extended.inc","input.h")})
+    if fastp:
+        reg["source"] = {f:sha for build in records.values() for f,sha in build["native_inputs"].items()}
     if requested is not None:
         reg["requested"] = requested
     for side, path in paths.items():

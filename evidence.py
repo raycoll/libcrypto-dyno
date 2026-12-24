@@ -9,7 +9,7 @@ from local_io import digest
 from measurement import COLUMNS, ESTIMATOR, LEGACY, estimate, joint_verdict
 from measurement import telemetry_status, validate_protocol, validate_rows
 from curves import P384, curve_of, pair_curve
-from suites import REGISTRY_SHA256, display_order, public_name, registry_digest, workload_cycles
+from suites import has_fastp, REGISTRY_SHA256, display_order, public_name, registry_digest, workload_cycles
 from vectors import ORIGINAL
 
 
@@ -79,7 +79,11 @@ def load(folder, fixture):
             raise ValueError("Capture and worker fixtures disagree")
         if "defines" in build and ("-DDYNO_P521" in build["defines"]) != (curve != P384):
             raise ValueError("Worker flags disagree with the capture curve")
-    if curve == P384:
+    if has_fastp(reg["builds"]):
+        fixture = curve.fixture
+        registry_ok = reg["registry_sha256"] == registry_digest(curve, True)
+        fixture_ok = reg["fixture_sha256"] == curve.corpus
+    elif curve == P384:
         registry_ok = compatible_registry(reg["registry_sha256"])
         fixture_ok = reg["fixture_sha256"] in (curve.corpus, ORIGINAL)
     else:

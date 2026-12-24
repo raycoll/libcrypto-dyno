@@ -8,7 +8,7 @@ from hostinfo import display, field
 from measurement import dependency
 
 
-LIBRARIES = {"aws-lc": "AWS-LC", "boringssl": "BoringSSL",
+LIBRARIES = {"fastp": "fastp", "aws-lc": "AWS-LC", "boringssl": "BoringSSL",
              "openssl": "OpenSSL", "libressl": "LibreSSL"}
 
 
@@ -45,6 +45,8 @@ def build_options(build):
         parts.append("assembly " + settings["ENABLE_ASM"].lower())
     if settings.get("FIPS") in ("ON", "OFF"):
         parts.append("FIPS " + settings["FIPS"].lower())
+    if build.get("repo") == "fastp":
+        return "C -O2, automatic dispatch"
     if settings.get("configure"):
         parts.extend(settings["configure"])
     return ", ".join(parts) or None

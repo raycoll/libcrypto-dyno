@@ -29,10 +29,22 @@ struct Input {
 type Op = unsafe extern "C" fn(*mut c_void) -> i32;
 unsafe extern "C" {
     fn lab_select(name: *const std::ffi::c_char) -> Option<Op>;
+    #[cfg(not(fastp))]
     fn lab_extra_prepare(case: *mut c_void, operation: Op, count: usize) -> i32;
     fn lab_input_size() -> usize;
     fn lab_new(row: *const Input) -> *mut c_void;
     fn lab_free(case: *mut c_void);
+    fn lab_emit(case: *mut c_void, out: *mut u8) -> usize;
+    fn lab_confirm(case: *mut c_void) -> i32;
+    #[cfg(fastp)]
+    fn lab_dispatch();
+    fn lab_check(case: *mut c_void) -> i32;
+    fn lab_errors();
+    fn lab_cpu_ns() -> u64;
+}
+
+#[cfg(not(fastp))]
+unsafe extern "C" {
     fn lab_keygen(case: *mut c_void) -> i32;
     fn lab_ecdh(case: *mut c_void) -> i32;
     fn lab_sign(case: *mut c_void) -> i32;
@@ -50,9 +62,6 @@ unsafe extern "C" {
     fn lab_evp_derive(case: *mut c_void) -> i32;
     fn lab_mul_both(case: *mut c_void) -> i32;
     fn lab_prepare(case: *mut c_void, count: usize, kind: i32) -> i32;
-    fn lab_check(case: *mut c_void) -> i32;
-    fn lab_errors();
-    fn lab_cpu_ns() -> u64;
 }
 
 struct Case(NonNull<c_void>);
@@ -105,22 +114,8 @@ fn run(op: Op, corpus: &[Case], count: usize, offset: usize) {
     }
 }
 
-fn main() {
-    let args: Vec<_> = env::args().collect();
-    assert!(
-        args.len() >= 3,
-        "usage: worker FIXTURES check | OP CYCLES OFFSET"
-    );
-    assert_eq!(size_of::<Input>(), unsafe { lab_input_size() });
-    let data = fs::read_to_string(&args[1]).expect("read fixture corpus");
-    let corpus: Vec<_> = data.lines().map(case_from_line).collect();
-    assert!(!corpus.is_empty());
-    if args[2] == "check" {
-        run(lab_check, &corpus, corpus.len(), 0);
-        println!("{} fixtures passed", corpus.len());
-        return;
-    }
-    assert_eq!(args.len(), 5);
+#[cfg(not(fastp))]
+fn select(args: &[String], corpus: &[Case], cycles: usize) -> Op {
     let mut extra = false;
     let op: Op = match args[2].as_str() {
         "keygen" => lab_keygen,
@@ -148,10 +143,6 @@ fn main() {
             })
         }
     };
-    let cycles: usize = args[3].parse().unwrap();
-    let offset: usize = args[4].parse().unwrap();
-    assert!(cycles >= 2 && cycles.is_multiple_of(2));
-    let n = cycles.checked_mul(corpus.len()).unwrap();
     let kind = match args[2].as_str() {
         "generate_only" => 1,
         "digest_sign" => 2,
@@ -159,7 +150,7 @@ fn main() {
         _ => 0,
     };
     if extra {
-        for item in &corpus {
+        for item in corpus {
             if unsafe { lab_extra_prepare(item.0.as_ptr(), op, cycles + cycles / 2) } != 1 {
                 unsafe { lab_errors() };
                 panic!("Extended operation preflight failed for {}", args[2]);
@@ -167,13 +158,68 @@ fn main() {
         }
     }
     if kind != 0 {
-        for item in &corpus {
+        for item in corpus {
             assert_eq!(
                 unsafe { lab_prepare(item.0.as_ptr(), cycles + cycles / 2, kind) },
                 1
             );
         }
     }
+    op
+}
+
+#[cfg(fastp)]
+fn select(args: &[String], _: &[Case], _: usize) -> Op {
+    let name = std::ffi::CString::new(args[2].as_str()).unwrap();
+    unsafe { lab_select(name.as_ptr()) }.expect("unsupported fastp operation")
+}
+
+fn main() {
+    let args: Vec<_> = env::args().collect();
+    assert!(
+        args.len() >= 3,
+        "usage: worker FIXTURES check | OP CYCLES OFFSET"
+    );
+    assert_eq!(size_of::<Input>(), unsafe { lab_input_size() });
+    let data = fs::read_to_string(&args[1]).expect("read fixture corpus");
+    let corpus: Vec<_> = data.lines().map(case_from_line).collect();
+    assert!(!corpus.is_empty());
+    if args[2] == "check" {
+        run(lab_check, &corpus, corpus.len(), 0);
+        println!("{} fixtures passed", corpus.len());
+        return;
+    }
+    match args[2].as_str() {
+        #[cfg(fastp)]
+        "dispatch" => {
+            unsafe { lab_dispatch() };
+            return;
+        }
+        "emit" => {
+            for case in &corpus {
+                let mut buf = [0u8; SIGNATURE_CAPACITY];
+                let n = unsafe { lab_emit(case.0.as_ptr(), buf.as_mut_ptr()) };
+                assert!(n > 0);
+                for byte in &buf[..n] {
+                    print!("{byte:02x}");
+                }
+                println!();
+            }
+            return;
+        }
+        "confirm" => {
+            run(lab_confirm, &corpus, corpus.len(), 0);
+            println!("{} signatures passed", corpus.len());
+            return;
+        }
+        _ => {}
+    }
+    assert_eq!(args.len(), 5);
+    let cycles: usize = args[3].parse().unwrap();
+    let offset: usize = args[4].parse().unwrap();
+    assert!(cycles >= 2 && cycles.is_multiple_of(2));
+    let n = cycles.checked_mul(corpus.len()).unwrap();
+    let op = select(&args, &corpus, cycles);
     run(op, &corpus, (cycles / 2).max(1) * corpus.len(), offset);
     let wall = Instant::now();
     let start = unsafe { lab_cpu_ns() };

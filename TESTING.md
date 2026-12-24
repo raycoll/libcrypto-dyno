@@ -21,6 +21,18 @@ Try a capture with a failed control. The compact row should show the
 reason without any timings or percentage. Check a single operation and
 an execution-only capture too.
 
+## Check the fastp adapter
+
+Follow [the fastp example](docs/cli.md#compare-fastp-with-libcrypto).
+Repeat for P-384 with the inputs reversed and a fresh output directory.
+Expect four supported rows per curve. Check `check.json` for 15 ECDH
+answers, 15 accepted peer signatures and 15 changed-digest rejections
+in each direction. Confirm that `--api fastp_sign` selects one row and
+`--api EVP_PKEY_sign` fails before building. Repeat with a warm cache.
+Export and replay the samples, then compare the ASCII and HTML row lists.
+Replay an earlier libcrypto-only capture and check that it keeps its
+original operation IDs and digest.
+
 ## Check both benchmarks
 
 ```sh

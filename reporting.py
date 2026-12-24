@@ -220,14 +220,14 @@ def bundle(folder, output, curve_filter=None):
             (root/("report."+ext)).write_text(render(sessions, fmt).rstrip("\n")+"\n", encoding="utf-8")
         version = Path(__file__).with_name("VERSION").read_text().strip()
         (root/"README.txt").write_text(
-            f"{curve_title(sessions)} evidence | reader {version} | local review only\n"
-            "Inspect host fields, commit visibility and distribution rights before sharing.\n"
-            "Verify the ZIP digest independently. After extracting, check SHA256SUMS.\n"
-            "Use the listed reader version with paired-v3. From its root run\n"
+            f"{curve_title(sessions)} benchmark results\n\n"
+            f"Replay with libcrypto-dyno {version}. Check the version with ./dyno --version.\n"
+            "From the Dyno directory, adjust ../evidence to the extracted folder.\n\n"
             "./dyno report --from ../evidence/sessions --format ascii\n"
-            "./dyno replay --from ../evidence/sessions/session-0001 --timer both --estimator paired-v3 --json\n"
-            "Adjust the relative path to your extraction. Each session stands alone.\n"
-            "Replaying captured samples does not require participant repositories.\n")
+            "./dyno replay --from ../evidence/sessions/session-0001 --timer both --estimator paired-v3 --json\n\n"
+            "Replay uses saved samples. No library builds are required.\n"
+            "Verify the ZIP digest independently and check SHA256SUMS after extraction.\n"
+            "Before sharing, review host details, commit visibility and distribution rights.\n")
         files = sorted(p for p in root.rglob("*") if p.is_file())
         checksums = root / "SHA256SUMS"
         checksums.write_text("".join(
@@ -239,7 +239,8 @@ def bundle(folder, output, curve_filter=None):
                 z.write(f, f.relative_to(root).as_posix())
         with archive.open("rb") as src, output.open("xb") as dest:
             shutil.copyfileobj(src, dest)
-    print(f"Saved {output} | review before sharing", file=sys.stderr)
+    print(f"Saved {output}. Review host details, commit visibility and distribution rights before sharing.",
+          file=sys.stderr)
 
 
 def run(args):

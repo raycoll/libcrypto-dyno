@@ -1,8 +1,8 @@
 # libcrypto-dyno
 
-Compare the performance of cryptographic operations across two builds
-of libcrypto. Dyno checks each build against itself to detect noise
-and saves the samples for offline replay.
+Compare P-384 and P-521 operations across libcrypto builds or against
+[fastp](docs/cli.md#compare-fastp-with-libcrypto). Dyno checks each build
+against itself for noise and saves the samples for offline replay.
 
 [Static libraries](docs/cli.md#bring-your-own-libcryptoa) · [Patches and s2n-bignum](docs/cli.md#compare-a-dependency-or-patch) · [Other calls](docs/cli.md#choose-a-call)
 

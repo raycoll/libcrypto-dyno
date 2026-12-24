@@ -12,6 +12,8 @@ class Adapter:
 
     def tools(self, supplied):
         common = {"rustc", "clang", "nm", "size"}
+        if self.build_system == "fastp":
+            return common.union(("git", "ar"))
         if supplied:
             return common
         return common.union(("make", "git", "perl", "bash"), self.extra_tools)
@@ -19,6 +21,7 @@ class Adapter:
 
 
 ADAPTERS = {
+    "fastp": Adapter("libfastp.a", "fastp"),
     "aws-lc": Adapter("crypto/libcrypto.a"),
     "boringssl": Adapter("libcrypto.a"),
     "libressl": Adapter("crypto/libcrypto.a", portable=True, extra_tools=("cmake",)),
@@ -41,8 +44,12 @@ def family(base="", version=""):
 
 def identify_source(path, sha):
     from sources import git
+    from fastp import MARKERS
     names = set(git(path, "ls-tree", "-r", "--name-only", sha, "--",
-                    "include/openssl/base.h", "VERSION.dat", "Configure", "include/openssl/opensslv.h").splitlines())
+                    "include/openssl/base.h", "VERSION.dat", "Configure", "include/openssl/opensslv.h",
+                    *sorted(MARKERS)).splitlines())
+    if MARKERS <= names:
+        return "fastp"
     def read(name):
         return git(path, "show", sha + ":" + name) if name in names else ""
 
