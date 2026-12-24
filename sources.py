@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 
 def env():
@@ -131,6 +130,13 @@ def plan(spec_file, lock, offline=True, supplied=None):
             src["patch_sha256"] = checksum(file.read_bytes())
         paths[key] = str(path)
         sha = git(path, "rev-parse", "--verify", "--end-of-options", requested + "^{commit}")
+        if src["repo"] == "s2n-bignum":
+            from awslc import check_dependency
+            check_dependency(path, sha)
+        elif src["repo"] == "aws-lc":
+            from awslc import vendored_commit
+            if pin := vendored_commit(path, sha):
+                src["vendored_commit"] = pin
         src["commit"] = sha
         src["tree"] = git(path, "rev-parse", sha + "^{tree}")
         raw = git(path, "cat-file", "commit", sha).split("\n\n", 1)[0]
@@ -161,49 +167,6 @@ def checkout(path, src, dest):
     git(dest, "checkout", "--quiet", "--detach", sha)
     if git(dest, "rev-parse", "HEAD^{tree}") != src["tree"]:
         raise ValueError("Source tree mismatch")
-
-
-def metadata(folder):
-    values = {}
-    for line in (folder / "META.yml").read_text().splitlines():
-        key, _, value = line.partition(":")
-        values[key.strip()] = value.strip()
-    if not re.fullmatch("[0-9a-f]{40}", values["commit"]):
-        raise ValueError("Invalid vendored dependency metadata")
-    return values
-
-
-def integrate(dest, dep, sources, paths, receipt):
-    area = dest / "third_party/s2n-bignum"
-    vendor = "third_party/s2n-bignum/s2n-bignum-imported"
-    previous = git(dest, "rev-parse", "HEAD:" + vendor)
-    receipt.update(original=metadata(area), original_tree=previous,
-                   importer_sha256=checksum((area / "import.sh").read_bytes()))
-    if dep["mode"] == "import":
-        key = dep["source"]
-        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            mirror = Path(tmp).resolve() / "input"
-            checkout(paths[key], sources[key], mirror)
-            git(mirror, "branch", "dyno-pin", sources[key]["commit"])
-            # Only the isolated checkout is changed. Preserve the upstream importer.
-            git(dest, "rm", "-qr", "--", vendor)
-            config = dict(env(), GITHUB_REPOSITORY="dyno/input", GITHUB_TARGET="dyno-pin",
-                          GIT_CONFIG_COUNT="1",
-                          GIT_CONFIG_KEY_0="url." + mirror.as_uri() + ".insteadOf",
-                          GIT_CONFIG_VALUE_0="https://github.com//dyno/input")
-            with (dest.parent / (dest.name + ".import.log")).open("x") as log:
-                subprocess.run(["bash", "import.sh"], cwd=area, env=config,
-                               stdout=log, stderr=subprocess.STDOUT, check=True)
-            if metadata(area)["commit"] != sources[key]["commit"]:
-                raise ValueError("Importer selected an unexpected commit")
-        git(dest, "add", "-f", "--", vendor, "third_party/s2n-bignum/META.yml")
-        patch = subprocess.check_output(["git", "-C", dest, "diff", "--cached",
-                                         "--binary", "HEAD"], env=env())
-        (dest.parent / (dest.name + ".patch")).write_bytes(patch)
-        receipt["patch_sha256"] = checksum(patch)
-    tree = git(dest, "write-tree")
-    receipt.update(effective=metadata(area), effective_tree=tree,
-                   vendor_tree=git(dest, "rev-parse", tree + ":" + vendor))
 
 
 def stage(lock, output, supplied=None, sides=("left", "right")):
@@ -239,6 +202,7 @@ def stage(lock, output, supplied=None, sides=("left", "right")):
             receipt["input_patch_sha256"] = src["patch_sha256"]
             receipt["effective_tree"] = git(dest,"write-tree")
         if src["repo"] == "aws-lc":
+            from awslc import integrate
             integrate(dest, arm.get("bignum", {"mode": "vendored"}), spec["sources"], paths, receipt)
         result[side] = receipt
     save(output / "stage.json", result)

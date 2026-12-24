@@ -96,6 +96,18 @@ Keep this diagnostic private. It includes
 local paths. Retry with a bounded attempt budget. A control failure is a
 measurement outcome, never an automatic request to retry.
 
+## Capture versions
+
+Version 3 registrations record `load_policy` with `metric` set to `load1`
+and `limit` equal to the positive integer `host.logical`. Replay checks
+this policy against the recorded host. A peak at or above the limit
+excludes a timed session on any CPU. Public exports retain the policy.
+A missing `throttled` field means no thermal observation was available.
+
+Readers through 1.1.0-rc.1 reject version 3. The current reader also
+accepts version 2, preserving its original high-load exclusion at 18 on
+Apple M5 Max only. The source spec and estimator versions are independent.
+
 ## Reading a timing decision
 
 Smoke checks give `null` for `peak_load`. For timed runs, session exclusion
@@ -217,5 +229,5 @@ format with matching worker digests.
 
 ## Linux host labels
 
-The optional `host.study_host` field in a v2 registration records a
+The optional `host.study_host` field in a registration records a
 host label supplied by the operator. Review it before sharing a capture.

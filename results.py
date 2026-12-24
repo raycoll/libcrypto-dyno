@@ -4,11 +4,10 @@ import os
 from pathlib import Path
 import shlex
 
-from suites import matches, display_name
+from suites import matches, matching_operations, display_name
 from hostinfo import display
 from report import combined, dependency, identify, timing_change
-from suites import in_suite, catalog
-from curves import CURVES, curve_of, curve_title
+from curves import curve_of, curve_title
 
 
 class QueryError(ValueError):
@@ -60,8 +59,7 @@ def identity(build):
 
 
 def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filter=None, include_schedule=False):
-    selected = {k for curve in CURVES.values() for fastp in (False, True) for k,v in catalog(curve, fastp).items()
-                if in_suite(v, suite) and matches(k, api, curve)}
+    selected = matching_operations(api, suite)
     if not selected:
         scope = f" in suite {suite}" if suite else ""
         raise QueryError(f"Unknown workload {api!r}{scope}. Run ./dyno explain to list names.")

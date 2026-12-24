@@ -1,5 +1,6 @@
 import unittest
 import hostinfo
+from unittest.mock import patch
 
 
 class LinuxHost(unittest.TestCase):
@@ -13,3 +14,16 @@ class LinuxHost(unittest.TestCase):
         self.assertEqual(hostinfo.validate(note), note)
         with self.assertRaises(ValueError):
             hostinfo.validate(dict(note, instance_id="i-0123456789abcdef0"))
+
+    def test_linux_without_inventory(self):
+        with patch("hostinfo.subprocess.check_output", side_effect=FileNotFoundError), \
+                patch("hostinfo.os.sched_getaffinity", return_value={1, 3}, create=True):
+            host = hostinfo.linux("x86_64")
+        self.assertEqual(host["allowed_cpus"], [1, 3])
+        self.assertIn("unknown", host["cpu"])
+
+    def test_limited_build(self):
+        with patch("hostinfo.os.cpu_count", return_value=32), \
+                patch("hostinfo.os.sched_getaffinity", return_value=set(range(6)), create=True), \
+                patch("hostinfo.cpu_quota", return_value=2):
+            self.assertEqual(hostinfo.build_jobs(), 2)

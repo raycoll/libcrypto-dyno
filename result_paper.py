@@ -7,7 +7,7 @@ from paper import STYLE, esc, plot
 from results import QueryError
 from report import dependency, identify, timing_change
 from curves import curve_of, curve_title, CURVES
-from suites import timing_boundary, display_order, OPERATIONS, FASTP, display_name
+from suites import timing_boundary, report_order, display_name
 
 
 def comparison(label, pair, cpu, wall, status, extent):
@@ -106,7 +106,7 @@ nav{margin:1.4em 0}nav a{overflow-wrap:anywhere}h3{margin-top:1.5em}
                 lines.append(f'{field} <code>{esc(value)}</code><br>')
         lines.append("</details>")
     suite = "libcrypto" if all(s["suite"] == "libcrypto" for s in sessions) else None
-    order = display_order([*OPERATIONS, *FASTP], suite)
+    order = report_order(suite)
     ordered = sorted(groups, key=lambda key: (order.index(key[0]), key[1]))
     if len(ordered) > 1:
         lines.append('<nav aria-label="Operations">'+"".join(

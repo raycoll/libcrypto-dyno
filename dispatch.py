@@ -1,12 +1,8 @@
 """Runtime choices are attached to operands before baseline pairs are formed."""
-import re
 import subprocess
 
+from fastp_contract import dispatch_rows, request, validate_dispatch
 from public_inputs import review
-
-# The small adapter's argument names and bit definitions in fastp.h (ABI 2).
-PRESETS = ("auto", "noroutines", "nopairs", "portable")
-TUNED, PAIRS, DIT, SB, A64, WIDE = 65536, 256, 8, 16, 4, 128
 
 
 def operands(paths, explicit):
@@ -22,50 +18,6 @@ def operands(paths, explicit):
             raise ValueError(f"Invalid --input {token!r}. Use PATH or PATH:DISPATCH.")
         inputs.append((source, mode))
     return inputs
-
-
-def request(repo, mode):
-    if mode is None or mode == "default":
-        return "auto" if repo == "fastp" else None
-    if repo != "fastp":
-        raise ValueError(f"{repo} does not support dispatch {mode!r}. Omit the suffix.")
-    if mode not in PRESETS:
-        raise ValueError(f"Unknown fastp dispatch {mode!r}. Choose " + ", ".join(PRESETS))
-    return mode
-
-
-def cpu_masks(record):
-    match = re.fullmatch(r"cpu ([0-9]+) of ([0-9]+)", record["dispatch"])
-    if not match:
-        raise ValueError("Missing fastp CPU mask")
-    return tuple(map(int, match.groups()))
-
-
-def dispatch_rows(builds):
-    """Show feature bits from the observed masks, not assumptions about a preset."""
-    if not all(b["repo"] == "fastp" and "dispatch_request" in b for b in builds):
-        return
-    masks = [cpu_masks(b)[0] for b in builds]
-    for name, bit in (("TUNED", TUNED), ("PAIRS", PAIRS), ("A64", A64), ("WIDE", WIDE)):
-        values = ["on" if mask & bit else "off" for mask in masks]
-        if len(set(values)) > 1:
-            yield "FASTP_" + name, values
-    yield "CPU mask", [str(mask) for mask in masks]
-
-
-def validate_dispatch(record):
-    """Require the observed configuration to implement the requested preset."""
-    if "dispatch_request" not in record:  # Earlier captures have build-only metadata.
-        return
-    name = record["dispatch_request"]
-    if name not in PRESETS or request(record["repo"], name) != name:
-        raise ValueError("Invalid dispatch request")
-    actual, available = cpu_masks(record)
-    expected = {"auto": available, "noroutines": available & ~TUNED,
-                "nopairs": available & ~(TUNED | PAIRS),
-                "portable": available & (DIT | SB)}
-    if actual != expected[name] or (name == "nopairs" and not available & PAIRS):
-        raise ValueError(f"Unexpected fastp dispatch for {name!r} on this CPU")
 
 
 def bind_workers(folder, spec, records, curve):

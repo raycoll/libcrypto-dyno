@@ -4,9 +4,11 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
+
+from hostinfo import thermal_reading
+from load_policy import policy
 
 
 class HostBusy(Exception):
@@ -45,7 +47,7 @@ def thermal_limit(text):
 
 
 def reason(host, load, thermal):
-    limit = 8 if host.get("machdep.cpu.brand_string") == "Apple M5 Max" else host["logical"]
+    limit = policy(host)["limit"]
     if not math.isfinite(load) or load < 0 or not limit:
         return "host load unavailable"
     if load >= limit:
@@ -61,9 +63,7 @@ def acquire(lock, host, seconds):
         except BlockingIOError:
             problem = "another measurement holds the lock"
         else:
-            thermal = ""
-            if host["os"] == "Darwin":
-                thermal = subprocess.check_output(["pmset", "-g", "therm"], text=True)
+            thermal = thermal_reading(host)
             load = os.getloadavg()[0]
             problem = reason(host, load, thermal)
             if not problem:

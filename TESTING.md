@@ -6,6 +6,25 @@ Run the automated checks from the repository root with Python 3.11+ and Git.
 bash ci/check.sh
 ```
 
+## Check portability and replay
+
+Run the suite on macOS and Linux. Record the native architecture for each
+run. Exercise both curves on arm64 and x86-64 where available. Distinguish
+emulation and mocked inventory from native timings.
+
+- Replay a version 2 session with both estimators before and after a change.
+  Compare the paired ratios, intervals, controls and exclusion.
+- Time a checked pair, export it with `--public`, then replay both copies.
+  Expect identical decisions and the same version 3 load policy. Confirm
+  that an inconsistent limit is rejected.
+- Check Linux with restricted affinity and a cgroup CPU quota. Build jobs
+  follow the available capacity. The load threshold still covers the host.
+  Missing CPU inventory should leave the model unknown.
+- Preview a dependency import from a separate checkout, then try the
+  wrapper's vendored directory. Only the first should resolve. Apply a
+  patch to the vendored metadata and check that the original revision
+  still matches the source commit.
+
 ## Check the first run
 
 Follow the [quickstart](docs/quickstart.md) from a fresh directory.

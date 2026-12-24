@@ -74,8 +74,8 @@ def environment(supplied, repo, curve):
         versions[name] = [str(path), digest(path), command(name,*flags) if flags else None]
     return dict(host=[platform.system(), platform.machine(), platform.release()],
                 environment=fingerprint(settings), tools=fingerprint(versions), native=native_inputs(curve, repo),
-                recipes={f:digest(ROOT/f) for f in ("build.py","fastp.py","worker_cache.py","sources.py",
-                                                    "curves.py","providers.py","supplied.py","suites.py",
+                recipes={f:digest(ROOT/f) for f in ("build.py","awslc.py","fastp.py","worker_cache.py","sources.py",
+                                                    "fastp_contract.py","curves.py","providers.py","supplied.py","suites.py",
                                                     "operations.json","operations-p521.json")})
 
 

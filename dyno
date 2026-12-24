@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 import progress
+from hostinfo import build_options, build_jobs
 
 PROJECT = "libcrypto-dyno"
 
@@ -170,7 +171,7 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
             p.description = "Build both workers from a source lock in a new directory."
             p.add_argument("--lock", type=Path, required=True)
         p.add_argument("--output", type=Path, required=op == "build", help="new output directory")
-        p.add_argument("--jobs", type=int, default=8, help="parallel build jobs per library (default 8)")
+        build_options(p)
         if op == "run":
             timing_output(p, "write JSON to stdout. --lock alone checks execution only. "
                              "For timed --lock runs with --suite, replay with --timer both for decisions")
@@ -202,6 +203,8 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     if not argv:
         cli.error("Choose a command. Run ./dyno --help for examples.")
     args = cli.parse_args(argv)
+    if hasattr(args, "jobs") and args.jobs is None:
+        args.jobs = build_jobs()
     if args.action in ("compare", "run", "replay", "report"):
         import shutil
         args.columns = min(80, shutil.get_terminal_size().columns) if sys.stdout.isatty() else 80

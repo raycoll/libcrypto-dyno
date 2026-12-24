@@ -3,12 +3,11 @@ import json
 
 from curves import CURVES, check_selection
 from report import combined, report_header, timing_change
-from suites import FASTP, has_fastp, timing_boundary, matches, display_order, in_suite, catalog, registry_digest, public_name, display_name
+from suites import matching_operations, FASTP, has_fastp, timing_boundary, matches, display_order, in_suite, catalog, registry_digest, public_name, display_name
 
 
 def explain(args):
-    selected = {key for curve in CURVES.values() for fastp in (False, True) for key in catalog(curve, fastp)
-                if matches(key, args.api, curve)}
+    selected = matching_operations(args.api)
     folder = args.folder
     if folder and not (folder/"registration.json").exists() and (folder/"capture").is_dir():
         folder = folder/"capture"

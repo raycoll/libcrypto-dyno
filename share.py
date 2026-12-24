@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from evidence import load
 from measurement import concurrent, dependency
+from hostinfo import FEATURES, public_cpu, validate
 from local_io import FIXTURE, digest
 
 SAFE_HOST = {"arch","allowed_cpus","logical","hw.memsize","kernel","os","hw.model","hw.physicalcpu",
@@ -15,7 +16,7 @@ SAFE_BUILD = {"curve","origin","headers_sha256","link_runtime","s2n_commit","inp
               "object_size","worker_sha256","preflight","profile","harness","dispatch","dispatch_request",
               "effective_tree","lock_sha256","importer_sha256","original_tree","patch_sha256",
               "checksums","headers","toolchain","size","flags","settings"}
-SAFE_RUN = {"execution","curve","start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
+SAFE_RUN = {"load_policy","execution","curve","start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
             "margin","bootstrap","block","fixture_sha256","collector_sha256",
             "registry_sha256","source"}
 
@@ -37,8 +38,10 @@ def export(folder, output):
     excluded = concurrent(reg, capture.marker)
     public=select(reg, SAFE_RUN)
     public["host"]=select(reg["host"], SAFE_HOST)
+    brand = "machdep.cpu.brand_string"
+    if brand in public["host"]:
+        public["host"][brand] = public_cpu(public["host"][brand])
     if reg["host"]["os"] == "Linux":
-        from hostinfo import FEATURES,public_cpu,validate
         linux=reg["host"]
         cpu=public_cpu(linux.get("cpu","unknown"))
         if "study_host" in linux:

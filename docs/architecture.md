@@ -11,13 +11,13 @@ Git revisions or static archives + benchmark ID
                 ↓
                 baseline paired with each candidate and its dispatch
                 ↓
-        source lock → cache or build → worker per input
+        source lock → source adapters → cache or build → worker per input
                                ├─ libcrypto → operations.c
                                └─ fastp → bench/mac/small.c + fastp.c
                                         ↓
   public vectors → independent checks and signature exchange
                                         ↓
-                           timed batches and controls
+     workload plan + host load policy → timed batches and controls
                                         ↓
                 registration + samples → replay → timing table and reports
 ```
@@ -37,6 +37,13 @@ Git revisions or static archives + benchmark ID
   access before compilation. `campaign.py` takes the lock at measurement.
   For replay, `results.py` selects the capture of a single comparison
   or passes a direct capture to the same evidence verifier.
+- `hostinfo.py` observes the host and determines build parallelism.
+  `load_policy.py` supplies the start threshold and the replay rule.
+  Replay uses the recorded host and registration version.
+- `suites.py` selects the schedule, catalog digest and execution details
+  for a pair. The collector uses that plan for either adapter.
+  `fastp_contract.py` maps shared operations to calls and validates
+  observed CPU settings against the requested preset.
 - `dispatch.py` reads runtime settings from explicit inputs. Workers
   share a build across settings. After a cache hit or build, Dyno records
   the observed CPU mask and checks it again at worker startup.
@@ -44,7 +51,9 @@ Git revisions or static archives + benchmark ID
   and paired estimates.
 - `sources.py` locks Git revisions and stages their contents.
   [The local pair example](../examples/local-pair.json) shows a source
-  specification for `plan`. `build.py` compiles the workers.
+  specification for `plan`. `awslc.py` checks the dependency checkout,
+  reads the original pin from the selected Git commit and stages imports
+  through the wrapper's importer. `build.py` compiles the workers.
 - `fastp.py` stages the required blobs from the locked Git tree. A pair
   containing fastp uses a separate four-row catalog and registry digest.
   Each worker checks the public fixtures. The workers exchange fresh

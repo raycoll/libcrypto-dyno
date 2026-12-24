@@ -300,6 +300,15 @@ class Evidence(unittest.TestCase):
         self.assertEqual(replay(folder)["registration"]["host"]["cpu"],
                          "Intel(R) Xeon(R) CPU at 2.40GHz")
 
+    def test_macos_clock_export(self):
+        from share import export
+        model = "machdep.cpu.brand_string"
+        self.reg["host"] = {"os": "Darwin", "arch": "x86_64", model: "Intel Core i7 @ 2.60GHz"}
+        self.write()
+        folder = self.root/"share"
+        export(self.root, folder)
+        self.assertEqual(replay(folder)["registration"]["host"][model], "Intel Core i7 at 2.60GHz")
+
     def test_export_concurrency(self):
         from share import export
         from measurement import telemetry_status

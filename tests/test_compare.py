@@ -5,7 +5,33 @@ import tempfile
 import unittest
 
 
+def dependency(base):
+    repo = base / "local bignum"
+    repo.mkdir()
+    for name in ("include/s2n-bignum.h", "arm/Makefile", "x86/Makefile"):
+        path = repo / name
+        path.parent.mkdir()
+        path.touch()
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "base"],
+                 ["commit", "--allow-empty", "-qm", "tip"]):
+        subprocess.run(["git", "-C", repo, "-c", "user.name=Test", "-c",
+                        "user.email=test@example.org", "-c", "commit.gpgsign=false", *args],
+                       check=True)
+    return repo
+
+
 class ComparePreview(unittest.TestCase):
+    def test_wrong_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = dependency(Path(tmp))
+            result = subprocess.run([
+                "./dyno", "compare", "--left", "aws-lc:HEAD", "--left-path", root,
+                "--right", "aws-lc:HEAD", "--right-path", root,
+                "--right-bignum", f"{root}/arm@HEAD", "--preview"
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("s2n-bignum", result.stderr)
+
     def test_import_pin(self):
         with tempfile.TemporaryDirectory(prefix="local sources ") as tmp:
             repo = Path(tmp) / "checkout"
@@ -18,13 +44,14 @@ class ComparePreview(unittest.TestCase):
 
             repo.mkdir()
             git("init", "-q")
-            git("commit", "--allow-empty", "-qm", "parent")
-            parent = git("rev-parse", "HEAD")
+            dep_repo = dependency(Path(tmp))
+            parent = subprocess.check_output(["git", "-C", dep_repo, "rev-parse", "HEAD^"],
+                                             text=True).strip()
             git("commit", "--allow-empty", "-qm", "tip")
             result = subprocess.run([
                 "./dyno", "compare", "--left", "aws-lc:HEAD", "--left-path", repo,
                 "--right", "aws-lc:HEAD", "--right-path", repo,
-                "--right-bignum", f"{repo}@HEAD^", "--preview", "--json",
+                "--right-bignum", f"{dep_repo}@HEAD^", "--preview", "--json",
             ], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             locked = json.loads(result.stdout)
@@ -69,7 +96,7 @@ class ComparePreview(unittest.TestCase):
             base.write_text("uncommitted edit\n")
             result = subprocess.run([
                 "./dyno", "compare", f"{repo}@HEAD^", repo, "--bignum",
-                f"{repo}@HEAD", "--preview", "--json"], capture_output=True, text=True)
+                f"{dependency(repo)}@HEAD", "--preview", "--json"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             spec = json.loads(result.stdout)
             self.assertEqual(spec["sources"]["left"]["commit"], original)

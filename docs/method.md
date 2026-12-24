@@ -23,6 +23,18 @@ adapters. Use `compare --capabilities` to see which of the remaining
 calls both inputs support. Timing a function with a FIPS suffix
 does not establish module validation or compliance.
 
+## When is the host ready?
+
+For new timed comparisons, the one-minute load must be below the host's
+logical CPU count. Dyno checks before timing and samples once per round.
+A reading at or above that limit during timing excludes the session.
+This reading covers the host, even when a worker has narrower CPU affinity.
+Check the same-build controls for noise below the limit.
+
+Dyno also checks for reported thermal or performance limits on macOS.
+Missing thermal data leaves that condition unknown. Older captures keep
+their original exclusion rules on replay.
+
 ## Can I report a difference?
 
 Skip excluded sessions and smoke checks. For each operation, check both

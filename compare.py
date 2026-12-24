@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import progress
+from hostinfo import build_options
 from providers import ADAPTERS
 from readiness import HostBusy, check_lock_access
 from dispatch import operands, request, worker_command
@@ -88,7 +89,7 @@ require --fetch. Static archives need matching headers.""",
     timing_options(parser)
     parser.add_argument("--profile", choices=("default", "small"), default="default",
                         help="use small for OPENSSL_SMALL on supported source builds")
-    parser.add_argument("--jobs", type=int, default=8, help="parallel build jobs per library")
+    build_options(parser)
     parser.add_argument("--host", type=Path, help="Linux label file from dyno host")
     timing_output(parser, "write JSON to stdout. For joint timing decisions use --bench, --api, "
                           "--mode quick or --mode review")
@@ -233,8 +234,11 @@ def describe(lock, local=None):
             lines.append(f"       local patch SHA-256 {src['patch_sha256']}")
         dep = lock[side].get("bignum")
         if dep:
-            pin = lock["sources"][dep["source"]]["commit"] if "source" in dep else "vendored"
-            lines.append(f"       s2n-bignum  {pin}")
+            original = src.get("vendored_commit", "unknown")
+            lines.append(f"       s2n-bignum  {original} (vendored at source commit)")
+            if "source" in dep:
+                pin = lock["sources"][dep["source"]]["commit"]
+                lines.append(f"       s2n-bignum  {pin} (requested import)")
     return "\n".join(lines)
 
 

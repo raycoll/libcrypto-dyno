@@ -5,10 +5,28 @@ from unittest.mock import patch
 
 
 class Readiness(unittest.TestCase):
-    def test_m5_max_load_limit(self):
+    def test_brand_independent_start(self):
         from readiness import reason
         host = {"machdep.cpu.brand_string": "Apple M5 Max", "logical": 18}
-        self.assertIn("load", reason(host, 8.0, ""))
+        self.assertEqual(reason(host, 8.0, ""), "")
+
+    def test_load_policy_replay(self):
+        from measurement import ROUNDS, telemetry_status
+        from load_policy import policy
+        samples = [dict(round=i, load=[18]) for i in range(1, ROUNDS+1)]
+        host = dict(logical=18)
+        reg = dict(version=3, host=host, load_policy=policy(host))
+        self.assertEqual(telemetry_status(samples, reg, False), (18, "high load"))
+        legacy = dict(version=2, host=host)
+        self.assertEqual(telemetry_status(samples, legacy, False), (18, ""))
+        host["machdep.cpu.brand_string"] = "Apple M5 Max"
+        self.assertEqual(telemetry_status(samples, legacy, False), (18, "high load"))
+
+    def test_invalid_policy(self):
+        from load_policy import check_policy, policy
+        host = dict(logical=8)
+        with self.assertRaisesRegex(ValueError, "load policy"):
+            check_policy(dict(version=3, host=host, load_policy=policy(dict(logical=32))))
 
     def test_thermal_limit(self):
         from readiness import reason

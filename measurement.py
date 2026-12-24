@@ -4,6 +4,7 @@ import math
 import random
 import re
 import statistics
+from load_policy import check_policy, high_load
 
 ESTIMATOR = "paired-v3"
 LEGACY = "legacy-v2"
@@ -90,10 +91,11 @@ def dependency(build):
 def validate_protocol(reg, cycles):
     smoke = reg["smoke"]
     rounds = 2 if smoke else ROUNDS
-    if (reg["version"], reg["cycles"], reg["rounds"], reg["seed"], reg["controls"],
+    check_policy(reg)
+    if (reg["cycles"], reg["rounds"], reg["seed"], reg["controls"],
         reg["margin"], reg["bootstrap"], reg["block"]) != (
-            2, cycles, rounds, SEED, CONTROL, MARGIN, DRAWS, 2):
-        raise ValueError("Invalid v2 protocol")
+            cycles, rounds, SEED, CONTROL, MARGIN, DRAWS, 2):
+        raise ValueError("Invalid measurement protocol")
     for side in ("left", "right"):
         build = reg["builds"][side]
         if build.get("origin") == "supplied":
@@ -148,7 +150,7 @@ def telemetry_status(samples, registration, marker):
         return peak, "concurrent work"
     if any(s.get("throttled") for s in samples):
         return peak,"thermal constraint"
-    if peak>=18 and registration.get("host",{}).get("machdep.cpu.brand_string")=="Apple M5 Max":
+    if high_load(registration, peak):
         return peak,"high load"
     return peak,""
 

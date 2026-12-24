@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from fastp_contract import FASTP, FASTP_CYCLES
 from measurement import FIXTURES_PER_CYCLE, ROUNDS
 from curves import CURVES, P384, P521, pair_curve
 
@@ -34,21 +35,6 @@ P521_REGISTRY = hashlib.sha256(json.dumps(list(P521_OPERATIONS.values()),
                                            sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# The four comparisons are workflows. In particular, signing omits DER and
-# ECDH decodes the peer. Keep their identities distinct from historical calls.
-FASTP = {
-    "ecdsa_raw_sign": ("ECDSA sign (no DER)", "ECDSA_do_sign", "fastp_sign",
-        "Prepared digest. libcrypto allocates and frees an ECDSA_SIG. The fastp adapter derives a nonce with fresh randomness and SHAKE256. Neither serializes DER."),
-    "ecdsa_raw_verify": ("ECDSA verify (no DER)", "ECDSA_do_verify", "fastp_verify",
-        "Prepared digest. libcrypto uses a parsed key and signature. fastp validates the raw point and verifies a fixed-width signature."),
-    "keygen_encode": ("Key generation + public bytes", "EC_KEY_generate_key", "fastp_public_key",
-        "Fresh key and uncompressed public coordinates. libcrypto allocates and frees a key and calls EC_POINT_point2oct. fastp draws the scalar into caller-owned storage."),
-    "ecdh_decode": ("ECDH + peer decode", "ECDH_compute_key", "fastp_ecdh",
-        "Decode and validate an uncompressed peer and return the shared x coordinate without a KDF. libcrypto calls EC_POINT_oct2point. fastp also draws a fresh seed."),
-}
-FASTP_CYCLES = dict(zip(FASTP, (192, 64, 192, 64), strict=True))
-
-
 def has_fastp(builds):
     return any(builds[side].get("repo") == "fastp" for side in ("left", "right"))
 
@@ -70,6 +56,17 @@ def registry_digest(curve, fastp=False):
     if fastp:
         return hashlib.sha256(json.dumps([curve.name, FASTP, FASTP_CYCLES]).encode()).hexdigest()
     return P521_REGISTRY if curve == P521 else REGISTRY_SHA256
+
+
+def collection_plan(builds, suite, smoke, requested):
+    """Bind the selected workload schedule to its replay catalog."""
+    workflows = has_fastp(builds)
+    plan = dict(cycles=workload_cycles(suite, builds, smoke, requested),
+                registry_sha256=registry_digest(pair_curve(builds), workflows),
+                primary="sign" if suite == "core" and not workflows else None)
+    if workflows:
+        plan["execution"] = dict(operations_per_call=1, threads=1, pattern="sequential")
+    return plan
 
 
 def timing_boundary(key, curve=P384):
@@ -260,6 +257,17 @@ def display_name(key):
     if key == "generate_only":
         return "EC_KEY_generate_key (generate only)"
     return public_name(key)
+
+
+def matching_operations(query, suite=None):
+    """Resolve a caller's filter across all supported catalogs before reading captures."""
+    return {key for curve in CURVES.values() for workflows in (False, True)
+            for key, spec in catalog(curve, workflows).items()
+            if in_suite(spec, suite) and matches(key, query, curve)}
+
+
+def report_order(suite):
+    return display_order([*OPERATIONS, *FASTP], suite)
 
 
 def matches(key, query, curve=P384):

@@ -6,6 +6,10 @@ directory so you can inspect an interrupted run or compare retries.
 
 ## Build tools
 
+Builds use up to eight parallel jobs per library, capped by the logical CPU
+count and, where available, CPU affinity and Linux cgroup v2 quotas.
+Set `--jobs N` to choose the number yourself.
+
 Use Python 3.11+, Clang, `nm`, `size` and a Rust compiler with edition
 2024 support. Source builds also need Git, Bash, Make and Perl.
 `./dyno doctor --json` checks all providers and exits with status 2
@@ -275,7 +279,10 @@ against AWS-LC. Git inputs exclude uncommitted changes.
 ./dyno compare ../aws-lc ../aws-lc --right-patch ../change.patch --api EVP_PKEY_sign --preview
 ```
 
-Check the resolved inputs. Remove `--preview` to build and time the call.
+Use the root of a separate s2n-bignum repository for an import. Preview
+shows the revision vendored at the selected AWS-LC commit and any
+requested import. The staged build records the effective revision after
+patches and imports. Remove `--preview` to build and time the call.
 
 ## Bring your own libcrypto.a
 
@@ -356,9 +363,10 @@ rights. To package samples in a ZIP, run
 ```
 
 Check `./dyno --version` against the reader named in the ZIP's
-`README.txt`. Version 1.0.0 cannot replay fastp captures. After extraction,
-point `replay --from` at `sessions/session-0001/` inside the bundle. See the [file formats](../schemas/README.md) for
-structured inputs and outputs.
+`README.txt`. Use 1.1.0-rc.2 or later for version 3 captures. Version 1.0.0
+cannot replay fastp captures. After extraction, point `replay --from` at
+`sessions/session-0001/` inside the bundle. See the [file formats](../schemas/README.md)
+for structured inputs and outputs.
 
 ## Avoid overlapping runs
 

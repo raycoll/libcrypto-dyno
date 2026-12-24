@@ -1,6 +1,7 @@
 """Report the intersection of completed worker probes without starting a timer."""
 from curves import curve_of
-from suites import CORE, FASTP, catalog, display_name
+from suites import CORE, catalog, display_name
+from fastp_contract import FASTP, calls_for
 
 
 def matrix(records):
@@ -16,8 +17,7 @@ def matrix(records):
     shared = [key for key, states in rows.items() if all(s == "supported" for s in states)]
     data = dict(curve=curve.name, format="p384-capabilities-v1", inputs=inputs, operations=rows, common=shared)
     if fastp:
-        data["calls"] = {key: [spec[2] if item["repo"] == "fastp" else spec[1]
-                                for item in inputs] for key, spec in FASTP.items()}
+        data["calls"] = calls_for(inputs)
     return data
 
 

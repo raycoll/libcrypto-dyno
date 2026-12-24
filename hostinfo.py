@@ -1,4 +1,4 @@
-"""Inspect native Linux placement and generate a shareable host label offline."""
+"""Observe host capacity, placement and optional platform telemetry."""
 import argparse
 import json
 import os
@@ -13,7 +13,7 @@ FIELDS = {"label":r"[0-9a-f]{16}", "image":r"ami-(?:[0-9a-f]{8}|[0-9a-f]{17})",
           "region":r"[a-z]{2}(?:-[a-z]+){1,3}-[0-9]+",
           "instance_type":r"[a-z][0-9][a-z0-9-]*\.[a-z0-9-]+"}
 CLOUD = {"image","region","instance_type"}
-FEATURES = {"adx","bmi2","avx","avx2","avx512f","aes","pclmulqdq","sha_ni","asimd",
+FEATURES = {"adx","bmi2","avx","avx2","avx512f","avx512ifma","aes","pclmulqdq","sha_ni","asimd",
             "sha1","sha2","sha3","sha512","pmull","sve","sve2","atomics","ssse3"}
 
 
@@ -66,23 +66,101 @@ def sys_value(cpu, relative, pattern):
 
 
 def linux(arch, note=None):
-    inventory = subprocess.check_output(["lscpu"],text=True,env=dict(os.environ,LC_ALL="C"))
-    allowed = sorted(os.sched_getaffinity(0))
+    inventory = optional_command("lscpu")
+    allowed = affinity()
     cpu = allowed[0] if len(allowed) == 1 else None
     flags = set(field(inventory,"Flags").lower().split())
     host = dict(cpu=cpu_label(inventory,arch), cpu_inventory=inventory, allowed_cpus=allowed,
-                placement="allowed CPUs " + ",".join(map(str,allowed)),
+                placement="allowed CPUs " + ",".join(map(str,allowed)) if allowed else "unknown",
                 cpu_features=sorted(FEATURES & flags),
                 thread_clock_ns=round(time.clock_getres(time.CLOCK_THREAD_CPUTIME_ID)*1e9),
                 smt_siblings="unknown", governor="unknown")
-    memory = field(Path("/proc/meminfo").read_text(),"MemTotal")
+    try:
+        memory = field(Path("/proc/meminfo").read_text(), "MemTotal")
+    except OSError:
+        memory = ""
     if re.fullmatch(r"[0-9]+\s+kB",memory):
         host["hw.memsize"] = int(memory.split()[0])*1024
+    if not inventory:
+        host.pop("cpu_features")
     if cpu is not None:
         host["smt_siblings"] = sys_value(cpu,"topology/thread_siblings_list",r"[0-9,-]+")
         host["governor"] = sys_value(cpu,"cpufreq/scaling_governor",r"[a-z0-9_-]+")
     if note is not None:
         host["study_host"] = validate(note)
+    return host
+
+
+def cpu_quota():
+    """Read a Linux cgroup v2 quota when visible, including ancestor limits."""
+    if platform.system() != "Linux":
+        return None
+    root = Path("/sys/fs/cgroup")
+    group = root
+    try:
+        for line in Path("/proc/self/cgroup").read_text().splitlines():
+            if line.startswith("0::/") and ".." not in Path(line[4:]).parts:
+                group = root / line[4:].lstrip("/")
+                break
+    except OSError:
+        pass
+    limits = []
+    while group == root or root in group.parents:
+        try:
+            quota, period = (group / "cpu.max").read_text().split()
+            if quota != "max" and int(period) > 0 and int(quota) > 0:
+                limits.append(max(1, int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass
+        group = group.parent
+    return min(limits, default=None)
+
+
+def affinity():
+    try:
+        return sorted(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return []
+
+
+def build_jobs():
+    logical = os.cpu_count() or 1
+    return min(8, logical, len(affinity()) or logical, cpu_quota() or logical)
+
+
+def build_options(parser):
+    parser.add_argument("--jobs", type=int, default=None,
+                        help="parallel build jobs per library (default up to 8, limited by available CPUs)")
+
+
+def optional_command(*args):
+    try:
+        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL,
+                                       env=dict(os.environ, LC_ALL="C")).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def thermal_reading(host):
+    return optional_command("pmset", "-g", "therm") if host["os"] == "Darwin" else ""
+
+
+def observe(study_host=None):
+    system = platform.system()
+    if study_host is not None and system != "Linux":
+        raise ValueError("Host labels require Linux")
+    host = dict(os=system, kernel=platform.release(), arch=platform.machine(),
+                logical=os.cpu_count(), placement="OS-selected")
+    if system == "Darwin":
+        for name in ("hw.model", "hw.memsize", "hw.physicalcpu", "machdep.cpu.brand_string",
+                     "hw.perflevel0.name", "hw.perflevel0.physicalcpu", "hw.perflevel1.name",
+                     "hw.perflevel1.physicalcpu"):
+            host[name] = optional_command("sysctl", "-n", name) or "unknown"
+        host["version"] = optional_command("sw_vers")
+    elif system == "Linux":
+        host.update(linux(host["arch"], study_host))
+    else:
+        raise ValueError("Native measurements require macOS or Linux")
     return host
 
 
