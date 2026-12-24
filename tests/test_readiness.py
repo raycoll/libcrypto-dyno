@@ -31,3 +31,20 @@ class Readiness(unittest.TestCase):
             with self.assertRaisesRegex(HostBusy, "load"):
                 acquire(lock, {"os":"Linux", "logical":4}, 2)
             sleep.assert_called_once_with(2)
+
+    def test_retry_format(self):
+        from argparse import Namespace
+        from pathlib import Path
+        from build import measure
+        from readiness import HostBusy
+        args = Namespace(action="run", pair=None, mode="review", wait_idle=10,
+                         host=None, json=False, verbose=False, format="slack")
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("build.read_workers", return_value=({}, {})), \
+                patch("build.collect", side_effect=HostBusy("busy")), \
+                self.assertRaises(HostBusy) as error:
+            root = Path(tmp)
+            measure(root/"lock.json", root/"capture", root/"build", False, 1, options=args)
+        argv = error.exception.command
+        self.assertIn("--format", argv)
+        self.assertEqual(argv[argv.index("--format") + 1], "slack")

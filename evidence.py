@@ -73,12 +73,16 @@ def load(folder, fixture):
     curve = curve_of(reg)
     if pair_curve(reg["builds"]) != curve:
         raise ValueError("Capture and worker curves disagree")
+    from dispatch import validate_dispatch
     for build in reg["builds"].values():
+        validate_dispatch(build)
         fixture_hash = build.get("native_inputs", {}).get("fixtures.tsv")
         if fixture_hash is not None and fixture_hash != reg["fixture_sha256"]:
             raise ValueError("Capture and worker fixtures disagree")
         if "defines" in build and ("-DDYNO_P521" in build["defines"]) != (curve != P384):
             raise ValueError("Worker flags disagree with the capture curve")
+    if "execution" in reg and reg["execution"] != dict(operations_per_call=1, threads=1, pattern="sequential"):
+        raise ValueError("Unsupported execution configuration")
     if has_fastp(reg["builds"]):
         fixture = curve.fixture
         registry_ok = reg["registry_sha256"] == registry_digest(curve, True)

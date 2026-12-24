@@ -233,6 +233,7 @@
         "curve": {"enum": ["p384", "p521"]},
         "repo": {
           "enum": [
+            "fastp",
             "aws-lc",
             "libressl",
             "openssl",
@@ -251,6 +252,7 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "dispatch_request": {"enum": ["auto", "noroutines", "nopairs", "portable"]},
         "preflight": {
           "const": "15 fixtures passed"
         }
@@ -262,6 +264,14 @@
         "preflight"
       ],
       "additionalProperties": true,
+      "if": {"required": ["dispatch_request"]},
+      "then": {
+        "required": ["dispatch"],
+        "properties": {
+          "repo": {"const": "fastp"},
+          "dispatch": {"type": "string", "pattern": "^cpu [0-9]+ of [0-9]+$"}
+        }
+      },
       "oneOf": [
         {
           "required": [

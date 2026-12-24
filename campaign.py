@@ -12,8 +12,9 @@ import sys
 import progress
 
 from local_io import ROOT, FIXTURE, digest
-from measurement import schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
+from measurement import FIXTURES_PER_CYCLE, schedule, CONTROL, MARGIN, ROUNDS, DRAWS, SEED, COLUMNS
 from curves import pair_curve
+from dispatch import worker_command
 from suites import workload_cycles, registry_digest, has_fastp
 
 
@@ -56,12 +57,13 @@ def collect(output, paths, records, smoke=False, suite="core", *,
                collector_sha256=digest(__file__), registry_sha256=registry_digest(curve, fastp),
                source={f:digest(ROOT/"native"/f) for f in ("operations.c","bench.rs","extended.inc","input.h")})
     if fastp:
+        reg["execution"] = dict(operations_per_call=1, threads=1, pattern="sequential")
         reg["source"] = {f:sha for build in records.values() for f,sha in build["native_inputs"].items()}
     if requested is not None:
         reg["requested"] = requested
     for side, path in paths.items():
         records[side]["worker_sha256"] = digest(path)
-        records[side]["preflight"] = command(path, fixture, "check")
+        records[side]["preflight"] = command(*worker_command(path, records[side], fixture, "check"))
         if records[side]["preflight"] != "15 fixtures passed":
             raise ValueError("preflight failed")
     runs = list(schedule(cycles, rounds, seed))
@@ -98,8 +100,9 @@ def collect(output, paths, records, smoke=False, suite="core", *,
                             sample["throttled"] = bool(thermal_limit(sample["thermal"]))
                     print(json.dumps(sample), file=telemetry, flush=True)
                 start = time.monotonic_ns()
-                values = list(map(int, command(paths[side], fixture, op, str(n), str(offset)).split(",")))
-                if len(values) != 3 or values[0] != n * 15 or min(values) <= 0:
+                cmd = worker_command(paths[side], records[side], fixture, op, str(n), str(offset))
+                values = list(map(int, command(*cmd).split(",")))
+                if len(values) != 3 or values[0] != n * FIXTURES_PER_CYCLE or min(values) <= 0:
                     raise ValueError("invalid batch")
                 writer.writerow([*row, *values, start])
                 fp.flush()

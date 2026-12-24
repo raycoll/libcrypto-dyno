@@ -10,6 +10,7 @@ import tempfile
 
 from build import native_inputs, read_workers
 from suites import has_fastp
+from dispatch import worker_command
 from campaign import ROOT, digest
 from sources import save
 
@@ -75,7 +76,10 @@ def verify_receipt(receipt, records):
     for side, peer in (("left", "right"), ("right", "left")):
         build = records[side]
         checked = receipt.get(side, {})
-        for field in ("repo", "worker_sha256", "archive", "commit", "origin", "headers_sha256"):
+        fields = ("repo", "worker_sha256", "archive", "commit", "origin", "headers_sha256")
+        if "dispatch_request" in build:
+            fields += ("dispatch_request", "dispatch")
+        for field in fields:
             if checked.get(field) != build.get(field):
                 raise ValueError(f"Interoperability mismatch for {side} {field}. Recheck the pair.")
         required = dict(verified_by=peer, answers=135, fresh_signatures=60,
@@ -102,13 +106,13 @@ def exchange_workers(build, curve, rows):
         if rec.get("origin") == "supplied":
             archive = build/"sources"/side/"libcrypto.a"
         require(digest(archive) == rec["archive"], "Changed worker archive")
-        checked = subprocess.check_output([worker, curve.fixture, "check"], text=True)
+        checked = subprocess.check_output(worker_command(worker, rec, curve.fixture, "check"), text=True)
         require(checked.strip() == "15 fixtures passed", "Missing worker checks")
 
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         for side, peer in (("left", "right"), ("right", "left")):
             rec = records[side]
-            signed = subprocess.check_output([paths[side], curve.fixture, "emit"], text=True)
+            signed = subprocess.check_output(worker_command(paths[side], rec, curve.fixture, "emit"), text=True)
             payload = []
             for line, row, hex_sig in zip(curve.fixture.read_text().splitlines(), rows,
                                           signed.splitlines(), strict=True):
@@ -123,10 +127,10 @@ def exchange_workers(build, curve, rows):
                 payload.append(line.rsplit("\t", 1)[0] + "\t" + signature.hex())
             fixture = Path(tmp)/(side + ".tsv")
             fixture.write_text("\n".join(payload) + "\n")
-            checked = subprocess.check_output([paths[peer], fixture, "confirm"], text=True)
+            checked = subprocess.check_output(worker_command(paths[peer], records[peer], fixture, "confirm"), text=True)
             require(checked.strip() == "15 signatures passed", "Missing peer checks")
             identity = {k: rec[k] for k in ("repo", "archive", "worker_sha256", "commit",
-                                             "origin", "headers_sha256") if k in rec}
+                                             "origin", "headers_sha256", "dispatch_request", "dispatch") if k in rec}
             report[side] = dict(**identity, verified_by=peer, answers=len(rows),
                                 fresh_signatures=len(payload), peer_positive_checks=len(payload),
                                 peer_changed_digest_rejections=len(payload))

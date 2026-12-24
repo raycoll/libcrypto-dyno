@@ -11,6 +11,7 @@ import shutil
 import sys
 
 from build import compile_worker, native_inputs
+from dispatch import bind_workers
 from curves import curve_of
 from campaign import ROOT, command, digest
 from sources import checksum, save, stage
@@ -228,6 +229,7 @@ def cached_pair(lock, output, jobs, supplied, cache):
         raise ValueError("Source lock changed during build")
     save(output/"sources"/"stage.json", staged)
     save(output/"cache.json", usage)
+    bind_workers(output, spec, build, curve_of(spec))
     save(output/"build.json", build)
     return build
 

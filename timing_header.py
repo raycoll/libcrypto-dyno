@@ -5,7 +5,7 @@ from textwrap import wrap
 
 from curves import curve_of
 from hostinfo import display, field
-from measurement import dependency
+from measurement import FIXTURES_PER_CYCLE, dependency
 
 
 LIBRARIES = {"fastp": "fastp", "aws-lc": "AWS-LC", "boringssl": "BoringSSL",
@@ -46,7 +46,7 @@ def build_options(build):
     if settings.get("FIPS") in ("ON", "OFF"):
         parts.append("FIPS " + settings["FIPS"].lower())
     if build.get("repo") == "fastp":
-        return "C -O2, automatic dispatch"
+        return "C -O2" if "dispatch_request" in build else "C -O2, automatic dispatch"
     if settings.get("configure"):
         parts.extend(settings["configure"])
     return ", ".join(parts) or None
@@ -64,6 +64,9 @@ def revision_rows(left, right):
             yield "Library", *(n + " (headers)" if s else n for n, s in zip(names, supplied))
     if not all(supplied):
         yield names[0] if same_source else "Commit", *(b.get("commit", "-")[:8] for b in builds)
+    if any("dispatch_request" in b for b in builds):
+        yield "Dispatch", *(b.get("dispatch_request", "-") for b in builds)
+        yield "CPU mask", *(b["dispatch"].removeprefix("cpu ") if "dispatch_request" in b else "-" for b in builds)
     for label, values, size in (
         ("s2n-bignum", [dependency(b) for b in builds], 8),
         ("Patch", [b.get("input_patch_sha256") for b in builds], 12),
@@ -87,11 +90,24 @@ def comparison_rows(rows, labels, width):
             yield f"{label:14}{x:{first}}  {y}".rstrip()
 
 
+def measurement_facts(reg):
+    """Describe the recorded schedule, even when timing was selected implicitly."""
+    if reg.get("suite") in ("libcrypto", "review"):
+        mode = "review" if reg["suite"] == "review" else "quick"
+        yield "Mode", "smoke" if reg["smoke"] else mode
+    if not reg["smoke"]:
+        if "rounds" in reg:
+            yield "Rounds", reg["rounds"]
+        counts = set(reg.get("cycles", {}).values())
+        if len(counts) == 1:
+            yield "Batch", f"{counts.pop() * FIXTURES_PER_CYCLE:,} calls"
+
+
 def header_lines(reg, *, width=80, labels=("Before", "After"), details=()):
     host = reg["host"]
     yield curve_of(reg).label
     yield ""
-    facts = [("CPU", f"{display(host)} ({host['arch']})"), ("OS", operating_system(host))]
+    facts = [("CPU", f"{display(host, shared=True)} ({host['arch']})"), ("OS", operating_system(host))]
     rows = []
     if reg["builds"]:
         left, right = reg["builds"]["left"], reg["builds"]["right"]
@@ -104,8 +120,9 @@ def header_lines(reg, *, width=80, labels=("Before", "After"), details=()):
                 facts.append((label, a))
         if any(b.get("origin") == "supplied" for b in (left, right)):
             facts.append(("Archives", "source and build flags unknown"))
-    if not reg["smoke"] and "rounds" in reg:
-        facts.append(("Rounds", reg["rounds"]))
+    if reg.get("execution"):
+        facts.append(("Execution", "1 operation per call, sequential"))
+    facts.extend(measurement_facts(reg))
     for label, value in [*facts, *details]:
         yield from wrap(str(value), width, initial_indent=f"{label:14}",
                         subsequent_indent=" " * 14, break_on_hyphens=False)

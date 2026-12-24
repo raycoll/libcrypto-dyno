@@ -8,7 +8,7 @@ def matrix(records):
     if any(curve_of(record) != curve for record in records):
         raise ValueError("All workers must use the same curve")
     inputs = [{key: record[key] for key in
-               ("repo", "commit", "archive", "worker_sha256", "headers_sha256")
+               ("repo", "commit", "archive", "worker_sha256", "headers_sha256", "dispatch_request", "dispatch")
                if key in record} for record in records]
     fastp = any(record["repo"] == "fastp" for record in records)
     rows = {key: ["supported" if key in CORE or key in FASTP else record["probes"].get(key, "unprobed")
@@ -26,7 +26,8 @@ def render(data):
     lines = [f'{curve_of(data).label} | {len(data["common"])} common workloads | untimed checks']
     for label, item in zip(labels, data["inputs"]):
         pin = item.get("commit") or "archive " + item["archive"]
-        lines.append(f'{label}  {item["repo"]}  {pin}')
+        config = f"  {item['dispatch_request']} ({item['dispatch']})" if "dispatch_request" in item else ""
+        lines.append(f'{label}  {item["repo"]}  {pin}{config}')
     table = [["ID", "Operation" if "calls" in data else "API", *labels]]
     for key, states in data["operations"].items():
         cells = data["calls"][key] if "calls" in data else states

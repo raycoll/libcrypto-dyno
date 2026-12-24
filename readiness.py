@@ -9,7 +9,7 @@ import time
 
 
 class HostBusy(Exception):
-    pass
+    series = None
 
 
 def thermal_limit(text):

@@ -12,6 +12,7 @@ DRAWS = 10_000
 CONTROL = 1.02
 MARGIN = 1.05
 ROUNDS = 24
+FIXTURES_PER_CYCLE = 15
 COLUMNS = "round operation arm leg label side cycles offset n cpu_ns wall_ns start_ns".split()
 ARMS = {"cross": ("left", "right"), "left_self": ("left", "left"),
         "right_self": ("right", "right")}

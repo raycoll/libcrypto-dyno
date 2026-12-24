@@ -1,6 +1,7 @@
 """Build a pair on the local machine. Never write into an input checkout."""
 import json
 from providers import ADAPTERS
+from dispatch import bind_workers, request, validate_dispatch
 import os
 import platform
 import re
@@ -137,7 +138,7 @@ def compile_worker(folder, side, profile, record, jobs, curve):
         toolchain=[command("clang","--version").splitlines()[0],
                    command("rustc","-Vv")],
         headers={p.name:digest(p) for p in sorted((src/"include/openssl").glob("*.h"))},
-        dispatch=command(worker, curve.fixture, "dispatch") if fastp else "unknown")
+        dispatch="unknown")
     if not supplied:
         record["settings"] = settings
         if fastp:
@@ -179,6 +180,7 @@ def build_pair(lock, folder, jobs, supplied=None, cache=None):
     for side in ("left","right"):
         print(f"Building {side} side. See {side}.log",file=sys.stderr)
         compile_worker(folder,side,staged["profile"],staged[side],jobs,curve)
+    bind_workers(folder, spec, staged, curve)
     save(folder/"build.json",staged)
     return staged
 
@@ -187,7 +189,8 @@ def read_workers(lock, build_dir, sides=("left", "right")):
     built=json.loads((build_dir/"build.json").read_bytes())
     if built["lock_sha256"]!=digest(lock):
         raise ValueError("Stale build. Supply the matching lock or build in a fresh directory.")
-    curve = curve_of(json.loads(lock.read_bytes()))
+    spec = json.loads(lock.read_bytes())
+    curve = curve_of(spec)
     if curve != pair_curve(built):
         raise ValueError("Worker curve differs from the lock. Rebuild the pair.")
     paths={}
@@ -200,6 +203,9 @@ def read_workers(lock, build_dir, sides=("left", "right")):
         if digest(worker)!=record["worker_sha256"]:
             raise ValueError(f"{side} worker changed after compilation. Preserve the build "
                              "for inspection and rebuild in a fresh directory.")
+        if record.get("dispatch_request") != request(record["repo"], spec[side].get("dispatch_request")):
+            raise ValueError(f"Wrong dispatch for {side}. Rebuild the pair.")
+        validate_dispatch(record)
         paths[side]=worker.resolve()
         records[side]=dict(record, lock_sha256=built["lock_sha256"], profile=record.get("profile",built["profile"]))
     return paths, records
@@ -246,6 +252,8 @@ def measure(lock, output, build_dir, smoke, jobs, suite="core", study_host=None,
             command.extend(["--host", str(options.host.resolve())])
         if options.json:
             command.append("--json")
+        elif getattr(options, "format", None):
+            command.extend(["--format", options.format])
         elif getattr(options, "verbose", False):
             command.append("--verbose")
         cause = HostBusy("interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc))

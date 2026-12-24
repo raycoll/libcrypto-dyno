@@ -1,8 +1,8 @@
 """Render one set of joint decisions for people and automated callers."""
 from curves import curve_of, bench_option, curve_title
-from report import comparison_lines, decision_line, timing_details, timing_summary, timing_change
+from report import comparison_lines, decision_line, timing_summary, timing_change
 from timing_header import header_lines
-from measurement import ROUNDS, change_percent, saving
+from measurement import ESTIMATOR, LEGACY, ROUNDS, change_percent, saving
 import csv
 import io
 import hashlib
@@ -15,13 +15,14 @@ import sys
 
 from hostinfo import display
 from report import dependency, identify
-from results import QueryError, discover
+from results import QueryError, discover, identity
 from suites import timing_boundary, display_name
 
 
 def arguments(sub):
     p = sub.add_parser("report", help="format completed local captures",
-        description="Print an ASCII report by default. Bundles include every workload in each session. "
+        description="Print an ASCII table or use --format slack for a pasteable code block. "
+                    "Bundles include every workload in each session. "
                     "Select sessions with --from DIR and omit --api for bundles.")
     p.set_defaults(action="report")
     bench_option(p, filtering=True)
@@ -56,13 +57,19 @@ def describe(session):
     info.update(curve=curve_of(session).name, estimator=session["estimator"], cpu=display(host), arch=host["arch"], os=host["os"],
                 kernel=host.get("kernel"), logical=host.get("logical"),
                 memory_bytes=host.get("hw.memsize"), placement=host.get("placement"))
+    if session.get("execution"):
+        info.update(session["execution"])
     for side in ("left","right"):
         b = session["builds"][side]
         for key in ("repo","origin","commit","input_patch_sha256","effective_tree","profile",
                     "headers_sha256","worker_sha256","archive","object_size"):
             info[f"{side}_{key}"] = b.get(key)
+        if "dispatch_request" in b:
+            info[side+"_dispatch_request"] = b["dispatch_request"]
+            info[side+"_dispatch"] = b["dispatch"]
         info[side+"_s2n"] = dependency(b) or None
-        tools = b.get("toolchain", [])
+        # For a supplied archive this toolchain compiled only the adapter.
+        tools = [] if b.get("origin") == "supplied" else b.get("toolchain", [])
         info[side+"_compiler"] = tools[0].splitlines()[0] if tools else None
         info[side+"_links"] = ""  # Reserved for verified public URLs.
     return dict(info, observations=list(observations(session)))
@@ -104,6 +111,10 @@ def report_estimator(sessions):
 def session_lines(session, *, multiple, width):
     rows = session["cpu"]
     details = []
+    if identity(session["builds"]["left"]) == identity(session["builds"]["right"]):
+        details.append(("Comparison", "same build against itself"))
+    if session["estimator"] != ESTIMATOR and not session["smoke"]:
+        details.append(("Estimator", session["estimator"]))
     if multiple:
         details.extend([("Captured", session["registered"]), ("Sample ID", session["raw_sha256"][:12])])
     if session["smoke"]:
@@ -114,32 +125,52 @@ def session_lines(session, *, multiple, width):
         return
     # All timed captures pass the v2 round-count check during discovery.
     reg = dict(session, rounds=session.get("rounds", ROUNDS))
-    if len(rows) != 1 or session["exclusion"]:
-        yield from comparison_lines(reg, rows, session["joint"], session["exclusion"],
-                                    width=width, details=details)
-        return
-    yield summary(session)
-    yield from header_lines(reg, width=width, labels=("Left", "Right"), details=details)
-    yield ""
-    yield from timing_details(rows[0], session["wall"][0], width, 0)
+    yield from comparison_lines(reg, rows, session["joint"], session["exclusion"],
+                                width=width, details=details)
 
 
-def plain_report(sessions, fmt, width):
-    sections = []
-    for session in sessions:
-        lines = session_lines(session, multiple=len(sessions) > 1, width=width)
-        section = "\n".join(lines)
-        if fmt == "slack":
-            section = "```\n" + section + "\n```"
-        sections.append(section)
+def comparison_text(comparisons, fmt):
+    """Project verified live or replayed results onto the same view as report."""
+    sessions = []
+    for data in comparisons:
+        cpu = data["cpu"]
+        sessions.append(dict(cpu["registration"], cpu=cpu["results"],
+                             estimator=cpu.get("estimator", LEGACY), joint=data["joint"],
+                             exclusion=data["exclusion"]))
+    return plain_report(sessions, fmt, 80, grouped=len(sessions) > 1)
+
+
+def display_session(session):
+    """Omit free-form build arguments from copyable text."""
+    builds = {}
+    for side, build in session["builds"].items():
+        settings = build.get("settings", {}).copy()
+        if settings.get("configure"):
+            settings["configure"] = ["custom configure flags omitted"]
+        item = dict(build, settings=settings)
+        tools = item.get("toolchain")
+        if tools and tools[0] and ("/" in tools[0].splitlines()[0] or "\\" in tools[0].splitlines()[0]):
+            item["toolchain"] = ["custom compiler"]
+        builds[side] = item
+    return dict(session, builds=builds)
+
+
+def plain_report(sessions, fmt, width, *, grouped=False):
+    from series import summary as series_summary
+    if fmt == "slack" and any(not s["smoke"] for s in sessions):
+        report_estimator(sessions)
+    sessions = [display_session(s) for s in sessions]
+    if grouped:
+        sections = [series_summary(sessions, width)]
+    else:
+        sections = ["\n".join(session_lines(s, multiple=len(sessions) > 1, width=width))
+                    for s in sessions]
+    if fmt == "slack":
+        sections = ["```\n" + text.replace("```", "` ` `") + "\n```" for text in sections]
     return "\n\n".join(sections).encode("ascii", "backslashreplace").decode()
 
 
 def text_report(sessions, reports, fmt, *, width=80):
-    if fmt in ("ascii", "slack"):
-        if fmt == "slack" and any(not s["smoke"] for s in sessions):
-            report_estimator(sessions)
-        return plain_report(sessions, fmt, width)
     timed = any(not session["smoke"] for session in sessions)
     title = curve_title(sessions) + (" operation timings" if timed else " execution checks (no timing)")
     lines = ["## " + title]
@@ -189,6 +220,8 @@ def text_report(sessions, reports, fmt, *, width=80):
 
 
 def render(sessions, fmt, *, width=80):
+    if fmt in ("ascii", "slack"):
+        return plain_report(sessions, fmt, width)
     if fmt == "html":
         from result_paper import render_paper
         return render_paper(sessions)
@@ -252,9 +285,16 @@ def run(args):
         return bundle(args.folder, args.output, args.bench)
     if args.public:
         raise QueryError("Remove --public for a report, or use --format bundle --public --output FILE for a local ZIP.")
-    sessions = discover(args.folder, args.api, None, estimates=True, curve_filter=args.bench)
+    plain = args.format in ("ascii", "slack")
+    sessions = discover(args.folder, args.api, None, estimates=True, curve_filter=args.bench,
+                        include_schedule=plain)
     width = args.columns if args.format == "ascii" and not args.output else 80
-    text = render(sessions, args.format, width=width).rstrip("\n")+"\n"
+    if plain:
+        from series import saved_series
+        text = plain_report(sessions, args.format, width, grouped=saved_series(args.folder, sessions))
+    else:
+        text = render(sessions, args.format, width=width)
+    text = text.rstrip("\n")+"\n"
     if args.output:
         with args.output.open("x",encoding="utf-8",newline="") as stream:
             stream.write(text)

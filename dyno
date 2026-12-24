@@ -149,6 +149,7 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
         if op == "run":
             bench_option(p)
             p.usage = ("%(prog)s PATH [options]\n"
+                       "       %(prog)s --input PATH[@REF][:DISPATCH] [options]\n"
                        "       %(prog)s --pair DIR --output DIR [options]\n"
                        "       %(prog)s --lock FILE --output DIR [--build-dir DIR] [options]")
             p.description = ("PATH times a build against itself by default. With --pair or --lock, "
@@ -158,6 +159,9 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
                                 help="measure one local checkout or archive against itself")
             p.add_argument("--preview", action="store_true", help="resolve PATH without building")
             p.add_argument("--include", type=Path, help="headers for a single archive")
+            inputs.add_argument("--input", action="append", metavar="PATH[@REF][:DISPATCH]",
+                                help="one checkout or archive. fastp dispatch choices are auto "
+                                     "(default), noroutines, nopairs and portable")
             inputs.add_argument("--lock", type=Path, help="build from a source lock or reuse workers with --build-dir")
             inputs.add_argument("--pair", type=Path, metavar="DIR",
                                 help="reuse a trusted comparison directory offline")
@@ -200,6 +204,11 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
     if args.action in ("compare", "run", "replay", "report"):
         import shutil
         args.columns = min(80, shutil.get_terminal_size().columns) if sys.stdout.isatty() else 80
+    if args.action in ("compare", "run", "replay") and args.format:
+        if getattr(args, "preview", False) or getattr(args, "capabilities", False):
+            cli.error("--format requires results. Omit --format for previews or capabilities.")
+        if args.action == "replay" and args.timer not in (None, "both"):
+            cli.error("Use --timer both for a formatted comparison or omit --format for one clock.")
     if args.action == "explain" and args.api and parse_bench(args.api) in CURVES:
         if args.bench:
             cli.error("Choose one benchmark per command.")
@@ -209,8 +218,12 @@ Use ./dyno compare --help for static archives, checkouts and bignum overrides.""
         if not (args.mode or args.suite or getattr(args, "smoke", False) or getattr(args, "capabilities", False)):
             args.mode = "quick"
     if args.action == "run":
-        if args.source is not None:
-            if not args.source or args.build_dir or (args.preview and args.output):
+        if args.input is not None:
+            if len(args.input) != 1:
+                cli.error("run takes one --input. Use ./dyno compare for multiple inputs.")
+            args.input = args.input[0]
+        if args.source is not None or args.input is not None:
+            if not (args.source or args.input) or args.build_dir or (args.preview and args.output):
                 cli.error("Use a nonempty PATH without --build-dir. Preview cannot save output.")
         elif not (args.pair or args.lock):
             if args.preview:
@@ -299,7 +312,7 @@ def execute(args):
             from build import build_pair
             deliver(json.dumps(build_pair(args.lock, args.output, args.jobs), indent=2), args.action)
         if args.action == "run":
-            if args.source is not None:
+            if args.source is not None or args.input is not None:
                 deliver(compare.single(args), args.action)
             from build import measure
             from report import replay, ascii_report
@@ -321,6 +334,8 @@ def execute(args):
             if args.pair is not None or args.api or args.mode or not args.json:
                 from report import combined, combined_text
                 result = combined(args.output)
+                if args.format:
+                    deliver(reporting.comparison_text([result], args.format), args.action)
                 deliver(json.dumps(result, indent=2) if args.json else combined_text(
                     result, verbose=args.verbose, width=args.columns), args.action)
             report = replay(args.output)
@@ -333,6 +348,8 @@ def execute(args):
             if timer == "both":
                 from report import combined, combined_text
                 result = combined(args.folder, estimator=args.estimator)
+                if args.format:
+                    deliver(reporting.comparison_text([result], args.format), args.action)
                 deliver(json.dumps(result, indent=2) if args.json else combined_text(
                     result, verbose=args.verbose, width=args.columns), args.action)
             report = replay(args.folder, timer, estimator=args.estimator)
@@ -345,16 +362,24 @@ def execute(args):
         import shlex
         category = "interrupted" if exc.interrupted else "host_busy"
         progress.emit("failed", category=category, retry_argv=exc.command)
-        print(f"{exc}. Build retained.", file=sys.stderr)
+        message = str(exc)
+        if exc.series:
+            index, total = exc.series
+            message = (f"Stopped at pair {index} of {total}. {exc}. "
+                       f"Retry runs only pair-{index:03}")
+            if index < total:
+                message += f". Next unstarted pair: pair-{index + 1:03}"
+        print(f"{message}. Build retained.", file=sys.stderr)
         if exc.capture is not None:
             print(f"Output exists at {exc.capture}. Keep it as potentially incomplete.", file=sys.stderr)
         elif exc.interrupted:
             print("No capture directory remains.", file=sys.stderr)
         else:
-            print("Timing did not start.", file=sys.stderr)
+            print("Timing did not start for this pair." if exc.series else "Timing did not start.",
+                  file=sys.stderr)
         print(f"Retry with up to {exc.wait_idle}s for host readiness only.", file=sys.stderr)
         print(shlex.join(exc.command), file=sys.stderr)
-        print(json.dumps(dict(operation=args.action, category=category, error=str(exc),
+        print(json.dumps(dict(operation=args.action, category=category, error=message,
                               recovery=dict(retryable=True, rebuild_required=False, argv=exc.command))),
               file=sys.stderr)
         sys.exit(130 if exc.interrupted else 2)

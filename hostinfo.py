@@ -42,12 +42,13 @@ def cpu_label(inventory, arch):
     return model
 
 
-def display(host):
+def display(host, *, shared=False):
     cpu = host.get("machdep.cpu.brand_string", host.get("cpu","unknown"))
     if "study_host" not in host:
         return cpu
     note = validate(host["study_host"])
-    tags = [note[k] for k in ("instance_type","image","region","label") if k in note]
+    fields = ("instance_type",) if shared else ("instance_type", "image", "region", "label")
+    tags = [note[k] for k in fields if k in note]
     return " ".join([cpu,*tags])
 
 

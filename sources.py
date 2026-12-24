@@ -54,10 +54,14 @@ def validate(spec, supplied=None):
         if supplied and side in supplied:
             continue
         arm = spec[side]
-        reject_unknown(arm, {"source", "bignum"}, side)
+        reject_unknown(arm, {"source", "bignum", "dispatch_request"}, side)
         provider = spec["sources"][arm["source"]]["repo"]
         if provider not in ADAPTERS:
             raise ValueError("Each side needs a libcrypto source")
+        if "dispatch_request" in arm:
+            from dispatch import request
+            if request(provider, arm["dispatch_request"]) != arm["dispatch_request"]:
+                raise ValueError("Specify a named dispatch preset or omit dispatch_request")
         if provider == "fastp":
             source = spec["sources"][arm["source"]]
             if spec["profile"] != "default" or any(k in source for k in ("patch", "patch_sha256", "url")):

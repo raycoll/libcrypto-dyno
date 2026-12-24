@@ -46,7 +46,8 @@ def render_paper(sessions):
         names = []
         for side in ("left","right"):
             b = session["builds"][side]
-            key = (b["worker_sha256"], b["archive"], b.get("commit"), b.get("profile"), b.get("origin"))
+            key = (b["worker_sha256"], b["archive"], b.get("commit"), b.get("profile"), b.get("origin"),
+                   b.get("dispatch_request"), b.get("dispatch"))
             if key not in builds:
                 builds[key] = (f"B{len(builds)+1}", b)
             names.append(builds[key][0])

@@ -14,10 +14,11 @@ typedef struct {
   uint8_t expected[FIELD_BYTES];
 } Case;
 
-static int init(void) {
+int lab_init(const char *mode, const char *expected) {
   const char *curve = FIELD_BYTES == 66 ? "P-521" : "P-384";
-  lib = bench_open("auto");
+  lib = bench_open(mode);
   if (!lib || lib->abi != 2 || BENCH_ABI != 2) return 0;
+  if (*expected && strcmp(lib->version, expected)) return 0;
   for (size_t i = 0; i < lib->n_ops; ++i) {
     const struct bench_op *op = lib->ops + i;
     if (strcmp(curve, op->curve) || *op->variant || op->batch != 1 || op->chain != 1) continue;
@@ -61,7 +62,7 @@ static int unpack(uint8_t *out, const uint8_t *der, size_t len) {
 }
 
 Case *lab_new(const Input *row) {
-  if (!lib && !init()) return NULL;
+  if (!lib) return NULL;
   Case *c = calloc(1, sizeof(*c));
   if (!c) return NULL;
   struct bench_input *in = &c->input;

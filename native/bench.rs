@@ -38,6 +38,8 @@ unsafe extern "C" {
     fn lab_confirm(case: *mut c_void) -> i32;
     #[cfg(fastp)]
     fn lab_dispatch();
+    #[cfg(fastp)]
+    fn lab_init(mode: *const std::ffi::c_char, expected: *const std::ffi::c_char) -> i32;
     fn lab_check(case: *mut c_void) -> i32;
     fn lab_errors();
     fn lab_cpu_ns() -> u64;
@@ -175,7 +177,21 @@ fn select(args: &[String], _: &[Case], _: usize) -> Op {
 }
 
 fn main() {
+    #[cfg(not(fastp))]
     let args: Vec<_> = env::args().collect();
+    #[cfg(fastp)]
+    let args = {
+        let mut args: Vec<_> = env::args().collect();
+        assert!(args.len() >= 5, "expected fastp preset and CPU settings");
+        let mode = std::ffi::CString::new(args[1].as_str()).unwrap();
+        let expected = std::ffi::CString::new(args[2].as_str()).unwrap();
+        if unsafe { lab_init(mode.as_ptr(), expected.as_ptr()) } != 1 {
+            eprintln!("fastp dispatch unavailable or changed");
+            std::process::exit(3);
+        }
+        args.drain(1..3);
+        args
+    };
     assert!(
         args.len() >= 3,
         "usage: worker FIXTURES check | OP CYCLES OFFSET"

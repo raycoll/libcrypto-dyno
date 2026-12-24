@@ -30,11 +30,11 @@ def folders(root):
 
 def identity(build):
     fields = ("repo", "origin", "commit", "effective_tree", "input_patch_sha256", "profile",
-              "worker_sha256", "archive", "headers_sha256")
+              "worker_sha256", "archive", "headers_sha256", "dispatch_request", "dispatch")
     return tuple(build.get(k) for k in fields) + (dependency(build),)
 
 
-def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filter=None):
+def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filter=None, include_schedule=False):
     selected = {k for curve in CURVES.values() for fastp in (False, True) for k,v in catalog(curve, fastp).items()
                 if in_suite(v, suite) and matches(k, api, curve)}
     if not selected:
@@ -62,6 +62,10 @@ def discover(root, api, suite, *, estimates=False, allow_empty=False, curve_filt
                       host=reg["host"], suite=reg.get("suite","core"), smoke=reg["smoke"],
                       builds=reg["builds"], operations=keys, exclusion=data["exclusion"],
                       peak_load=data["peak_load"], joint=data["joint"], cpu=cpu["results"], wall=data["wall"]["results"])
+        if include_schedule:
+            record.update(rounds=reg["rounds"], cycles={k: reg["cycles"][k] for k in keys})
+        if "execution" in reg:
+            record["execution"] = reg["execution"]
         previous = sessions.get(raw)
         if previous is None:
             sessions[raw] = record

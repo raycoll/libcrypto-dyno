@@ -12,10 +12,10 @@ SAFE_HOST = {"arch","allowed_cpus","logical","hw.memsize","kernel","os","hw.mode
 SAFE_BUILD = {"curve","origin","headers_sha256","link_runtime","s2n_commit","input_patch_sha256",
               "probes","defines","native_inputs","repo","commit","tree","vendor_tree",
               "archive","adapter","section_sizes",
-              "object_size","worker_sha256","preflight","profile","harness","dispatch",
+              "object_size","worker_sha256","preflight","profile","harness","dispatch","dispatch_request",
               "effective_tree","lock_sha256","importer_sha256","original_tree","patch_sha256",
               "checksums","headers","toolchain","size","flags","settings"}
-SAFE_RUN = {"curve","start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
+SAFE_RUN = {"execution","curve","start_load","requested","suite","version","registered","primary","smoke","rounds","cycles","seed","controls",
             "margin","bootstrap","block","fixture_sha256","collector_sha256",
             "registry_sha256","source"}
 

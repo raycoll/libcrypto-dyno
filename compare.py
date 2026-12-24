@@ -10,29 +10,43 @@ import sys
 import tempfile
 import progress
 from providers import ADAPTERS
+from readiness import HostBusy
+from dispatch import operands, request, worker_command
 
 from public_inputs import resolve
 from sources import git, plan, save
-from suites import FASTP, check_api_suite, fastp_lock, timing_options, timing_output, timing_request
+from suites import timing_preview, FASTP, check_api_suite, fastp_lock, timing_options, timing_output, timing_request
 
 
 SIGN_EXAMPLE = "./dyno compare '../aws-lc@HEAD^' ../aws-lc@HEAD --api EVP_PKEY_sign --wait-idle 180"
 
 
+class PositionalInputs(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if values and namespace.input:
+            parser.error("Put the baseline before --input, or use --input for every build.")
+        setattr(namespace, self.dest, values)
+
+
 def arguments(sub):
     parser = sub.add_parser(
         "compare", help="compare checkouts, public reviews or static archives",
-        usage="%(prog)s LEFT RIGHT [MORE ...] [options]\n       %(prog)s --left ... --right ... [options]",
+        usage="%(prog)s LEFT RIGHT [MORE ...] [options]\n       %(prog)s [BASE] --input PATH[@REF][:DISPATCH] ... [options]\n       %(prog)s --left ... --right ... [options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=f"""Time one call on a commit and its first parent
 
   {SIGN_EXAMPLE}
 
-Two paths check P-384 execution. Use --bench p384 or --bench p521 for
+Two paths check the P-384 core calls. Use --bench p384 or --bench p521 for
 quick timing of shared calls. Add --api NAME to time a specific call.
 Use --preview to inspect inputs or --capabilities to build and list calls.
 --wait-idle bounds the readiness wait after setup, not total runtime.
-Use a crypto-notes checkout for fastp (four shared workflows).
+With three or more inputs, compare each candidate to the first input.
+Use --verbose for individual pair details. For example,
+
+  ./dyno compare --input ../aws-lc --input ../crypto-notes:auto \\
+    --input ../crypto-notes:nopairs --bench p384 --preview
+
 Use trusted builds. Git inputs exclude uncommitted edits. Public reviews
 require --fetch. Static archives need matching headers.""",
         epilog="See docs/cli.md for archive inputs, patches and saved runs.")
@@ -44,8 +58,11 @@ require --fetch. Static archives need matching headers.""",
     cache = parser.add_mutually_exclusive_group()
     cache.add_argument("--cache-dir", type=Path, help="trusted local worker cache (positional inputs default to runs/.worker-cache-v1)")
     cache.add_argument("--no-cache", action="store_true", help="keep full build trees and bypass worker reuse")
-    parser.add_argument("inputs", nargs="*", metavar="PATH",
+    parser.add_argument("inputs", action=PositionalInputs, nargs="*", metavar="PATH",
                         help="DIR, DIR@REF or libcrypto.a. Compare each later input with the first")
+    parser.add_argument("--input", action="append", default=[], metavar="PATH[@REF][:DISPATCH]",
+                        help="repeat for each input, optionally after one baseline. "
+                             "fastp dispatch choices are auto (default), noroutines, nopairs and portable")
     parser.add_argument("--bignum", metavar="DIR@REF", help="replace s2n-bignum in the only AWS-LC build")
     for side in ("left", "right"):
         group = parser.add_argument_group(side)
@@ -209,6 +226,8 @@ def describe(lock, local=None):
             lines.append(f"{side:5}  checkout {path}")
         ref = "" if src["ref"] == src["commit"] else f"  ({src['ref']})"
         lines.append(f"{side:5}  {src['repo']}  {src['commit']}{ref}")
+        if "dispatch_request" in lock[side]:
+            lines.append(f"       requested dispatch  {lock[side]['dispatch_request']}")
         if "patch_sha256" in src:
             lines.append(f"       local patch SHA-256 {src['patch_sha256']}")
         dep = lock[side].get("bignum")
@@ -224,7 +243,7 @@ def baseline_pairs(inputs):
 
 def verify_reference(first, current):
     fields = ("worker_sha256", "archive", "headers_sha256", "effective_tree", "commit",
-              "input_patch_sha256", "effective", "repo", "origin")
+              "input_patch_sha256", "effective", "repo", "origin", "dispatch_request", "dispatch")
     if any(first.get(k) != current.get(k) for k in fields):
         raise ValueError("The reference changed between pairs. Pin the baseline and use a private cache.")
 
@@ -236,15 +255,23 @@ class PairPlan:
     supplied: dict
 
 
-def resolve_pairs(args):
+def resolve_pairs(args, inputs):
     """Resolve every operand before creating output directories or compiling."""
-    pairs = baseline_pairs(args.inputs) if len(args.inputs) > 2 else [args.inputs]
+    pairs = baseline_pairs(inputs) if len(inputs) > 2 else [inputs]
     plans = []
     for index, inputs in enumerate(pairs, 1):
         pair = copy(args)
-        pair.inputs = inputs
+        pair.inputs = [path for path, _ in inputs]
         progress.emit("resolving", index=index, total=len(pairs))
         spec, supplied = specification(pair)
+        for side, (_, mode) in zip(("left", "right"), inputs):
+            if side in supplied:
+                request("supplied libcrypto archive", mode)
+                continue
+            arm = spec[side]
+            selected = request(spec["sources"][arm["source"]]["repo"], mode)
+            if selected:
+                arm["dispatch_request"] = selected
         plans.append(PairPlan(f"pair-{index:03}", spec, supplied))
     return plans
 
@@ -283,7 +310,8 @@ def compare(args):
     from hostinfo import validate
     from worker_cache import DEFAULT, identity
 
-    multiple = len(args.inputs) > 2
+    inputs = operands(args.inputs, args.input)
+    multiple = len(inputs) > 2
     if args.capabilities and (args.preview or args.api or args.mode or args.suite):
         flags = ["--" + key for key in ("preview", "api", "mode", "suite") if getattr(args, key)]
         raise ValueError(f"Remove {', '.join(flags)} to check build capabilities, or omit --capabilities.")
@@ -294,7 +322,9 @@ def compare(args):
     host = validate(json.loads(args.host.read_bytes())) if args.host else None
     if args.api and args.suite and args.suite != "smoke":
         check_api_suite(args.suite)
-    plans = resolve_pairs(args)
+    if len(inputs) == 1:
+        raise ValueError("Supply at least two inputs. To compare one build with itself, use ./dyno run.")
+    plans = resolve_pairs(args, inputs)
     types = {fastp_lock(pair.spec) for pair in plans}
     if len(types) != 1:
         raise ValueError("Put fastp first to compare it with several libraries using the same four workflows.")
@@ -314,19 +344,14 @@ def compare(args):
         preview = render_pairs(reports, True, args.json)
         if args.json:
             return preview
-        action = "execution check only" if smoke else "timing"
-        if not smoke and suite in ("libcrypto", "review"):
-            action = "quick timing" if suite == "libcrypto" else "full timing"
-        selection = ", ".join(requested) if requested else f"{suite} suite"
-        if fastp and not requested:
-            selection = ", ".join(FASTP)
+        plan = timing_preview(suite, smoke, requested or (list(FASTP) if fastp else None))
         scope = "one build against itself | " if args.single_input else ""
-        return f"Preview | {scope}{action} | {selection}\n{preview}"
+        return f"Preview | {scope}{plan}\n{preview}"
 
     output = args.output or Path("runs") / datetime.now(timezone.utc).strftime("pair-%Y%m%dT%H%M%S%fZ")
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    cache = args.cache_dir or (DEFAULT if args.inputs and not args.no_cache else None)
+    cache = args.cache_dir or (DEFAULT if inputs and not args.no_cache else None)
     check = args.capabilities or multiple or not smoke or args.mode or args.api
     pending = []
     for index, pair in enumerate(plans, 1):
@@ -351,16 +376,28 @@ def compare(args):
             from curves import pair_curve
             paths, builds = read_workers(root/"lock.json", root/"build")
             for side in (("left", "right") if not records else ("right",)):
-                if command(paths[side], pair_curve(builds).fixture, "check") != "15 fixtures passed":
+                cmd = worker_command(paths[side], builds[side], pair_curve(builds).fixture, "check")
+                if command(*cmd) != "15 fixtures passed":
                     raise ValueError(f"{side} preflight failed")
                 records.append(builds[side])
     if args.capabilities:
         from capabilities import matrix, render
         data = matrix(records)
         return json.dumps(data, indent=2) if args.json else render(data)
-    for pair, root, _ in pending:
-        result = capture_pair(args, root, host, suite, smoke, requested, multiple)
+    for index, (pair, root, _) in enumerate(pending, 1):
+        try:
+            result = capture_pair(args, root, host, suite, smoke, requested, multiple)
+        except HostBusy as exc:
+            if multiple:
+                exc.series = (index, len(pending))
+            raise
         reports.append(dict(pair=pair.name, result=result))
+    if args.format:
+        from reporting import comparison_text
+        return comparison_text([item["result"] for item in reports], args.format)
+    if multiple and not (args.json or args.verbose):
+        from series import summary
+        return summary([item["result"] for item in reports], args.columns)
     return render_pairs(reports, False, args.json)
 
 
@@ -372,9 +409,14 @@ def capture_pair(args, root, host, suite, smoke, requested, multiple):
     progress.emit("measuring", output=str(capture))
     measure(lock, capture, build, smoke, args.jobs, suite, study_host=host, requested=requested, options=args)
     print(f"Saved capture in {capture}", file=sys.stderr)
-    if multiple or args.mode or args.api or (not smoke and not args.json):
+    if args.format or multiple or args.mode or args.api or (not smoke and not args.json):
         from report import combined, combined_text
         data = combined(capture)
+        if args.format:
+            return data
+        if multiple and not (args.json or args.verbose):
+            reg = data["cpu"]["registration"]
+            return dict(reg, cpu=data["cpu"]["results"], joint=data["joint"], exclusion=data["exclusion"])
         return data if args.json else combined_text(data, verbose=args.verbose, width=args.columns)
     result = replay(capture)
     if smoke and not args.json:
@@ -398,7 +440,8 @@ def single(args):
     """Use the same cached worker on both arms to measure repeatability."""
     plan = copy(args)
     plan.single_input = True
-    plan.inputs = [args.source, args.source]
+    plan.inputs = [args.source, args.source] if args.source is not None else []
+    plan.input = [] if plan.inputs else [args.input, args.input]
     plan.fetch = plan.capabilities = plan.no_cache = False
     plan.profile = "default"
     plan.cache_dir = plan.bignum = None
@@ -413,6 +456,6 @@ def single(args):
     elif not (args.api or args.suite or args.mode):
         plan.mode = "quick"
     result = compare(plan)
-    if args.json or args.preview:
+    if args.json or args.preview or getattr(args, "format", None):
         return result
     return "One build | left and right repeat the same worker\n" + result

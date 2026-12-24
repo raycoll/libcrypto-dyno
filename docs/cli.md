@@ -51,6 +51,83 @@ Signing and verification start with a digest and exclude DER conversion.
 ECDH includes peer validation and returns the shared x coordinate without
 a KDF. These timings cannot predict EVP or TLS performance.
 
+## Compare runtime settings
+
+Choose one measurement preset for the comparison with `--mode`.
+A dispatch suffix selects the fastp routines for one input.
+Use `--input PATH[@REF][:DISPATCH]` for each input. You can also put a
+plain baseline path first. Only `--input` reads a dispatch suffix.
+Positional paths keep literal colons. If a filename ends in a colon
+and a word, append `:default` to use it with `--input`.
+
+For example, compare four fastp settings with one local AWS-LC build.
+
+```sh
+note=../crypto-notes@a9d52cd52f439085d5bcb306a8c318cd258878e9
+./dyno compare --bench p384 --mode quick --output runs/grid \
+  --input ../aws-lc --input "${note}:auto" --input "${note}:noroutines" \
+  --input "${note}:nopairs" --input "${note}:portable"
+```
+
+Fastp selects routines at runtime. These settings reuse one binary.
+
+| Suffix | What runs |
+| --- | --- |
+| `auto` (default) | All features detected by the adapter |
+| `noroutines` | Disable CPU-specific tuned routines |
+| `nopairs` | Also disable paired operations on supported CPUs |
+| `portable` | Keep only the adapter's DIT and SB feature bits where available |
+
+The grid shows each CPU mask and the selected feature bits that differ
+between columns. An enabled bit allows the implementation to use a feature.
+It does not show which instructions ran. Compare `noroutines` with `nopairs`
+to isolate the PAIRS setting. Comparing `auto` with `nopairs` can change
+both TUNED and PAIRS.
+
+Each call handles one operation. The worker repeats calls sequentially
+to collect a sample. SIMD within a call does not change the count.
+
+With three or more inputs, each column shows the paired change in CPU
+time against the first input. Dyno measures that baseline again for each
+column. Negative values mean less time per call. A failed check or an
+uncertain result replaces the percentage. Add `--mode smoke` to check
+execution only, or `--verbose` to expand every pair.
+
+With two inputs, Dyno shows the pair directly. For example, isolate the
+effect of paired operations on ECDH, or inspect a pair from the grid.
+
+```sh
+./dyno compare --input "${note}:noroutines" --input "${note}:nopairs" \
+  --bench p384 --api fastp_ecdh --verbose
+./dyno report --from runs/grid
+./dyno replay --from runs/grid/pair-002/capture --verbose
+```
+
+Use `./dyno run --input "${note}:auto" --bench p521` for a single setting.
+A saved pair keeps its original settings. To change them, start a new run.
+
+## Choose a measurement preset
+
+Use the same `--mode` with `compare` and `run`. For example, preview the
+measurement plan for one API. Remove `--preview` to run it.
+
+```sh
+./dyno compare ../before ../after --api EVP_PKEY_sign --mode review --preview
+```
+
+| Mode | Work per operation | Example calls per batch for EVP_PKEY_sign |
+| --- | --- | ---: |
+| `smoke` | Check execution only, without a performance verdict | 30 |
+| `quick` | Time short batches over 24 paired rounds | 360 |
+| `review` | Time larger batches over the same 24 paired rounds | 2,880 |
+
+Batch sizes depend on the operation. Both timed presets use the same
+controls and confidence interval method. Longer batches can still fail
+a control. Use `--api` to select operations with any preset.
+
+Choose either `--mode` or `--suite`. Without an API filter, `--mode smoke`
+checks shared operations and `--suite smoke` checks the core set.
+
 ## Choose a benchmark
 
 Use `--bench p384` or `--bench p521` to time the shared calls both builds
@@ -63,9 +140,9 @@ the comparison, then run it.
 ./dyno compare ../before ../after --bench p521
 ```
 
-An explicit benchmark selects quick timing. Add `--api` to narrow the
-run, `--mode review` for full batches or `--mode smoke` to check execution
-without timing. With two paths alone, `compare` checks P-384 execution.
+An explicit benchmark selects quick timing by default. Add `--api` to
+narrow the run. With two paths alone, `compare` checks the P-384 core
+operations. A single path with `run` selects quick timing.
 Use `--capabilities` to see which calls each build supports.
 
 For example, compare two local AWS-LC revisions. Replace the paths
@@ -140,8 +217,9 @@ as `EC_POINT_mul kG` and sequences such as key generation followed by ECDH.
 
 Use `--verbose` for CPU and wall times, paired left/right ratios, 95%
 intervals, same-build checks and full build IDs. A ratio of 2 means the
-right build took half the time. Single-operation runs already show the
-ratios, intervals and checks. To expand a saved run, use
+right build took half the time. Default replay shows these statistics
+for a single operation. The compact ASCII and Slack tables omit them.
+To inspect the intervals and controls for a saved run, use
 
 ```sh
 ./dyno replay --from runs/timing --verbose
@@ -214,6 +292,26 @@ to read a capture or exported directory without executing the workers.
 Read `exclusion` first, then `joint` for each operation. With JSON output,
 omitting `--timer both` gives CPU diagnostics alone. See
 [Reading results](method.md) for the decision rules.
+
+## Share a comparison
+
+Copy the [table](demo.md) directly from `compare` or `run`. Use
+`--format ascii` for plain text or `--format slack` to add code fences.
+Progress goes to stderr. Neither format posts anything.
+
+```sh
+./dyno compare ../before ../after --bench p384 --format ascii > comparison.txt
+```
+
+For a saved run, `report` prints the table again without timing any calls.
+
+```sh
+./dyno report --from runs/grid --format slack
+```
+
+Review host and build details before sharing. Both formats omit local
+study labels and custom configure arguments. Use `replay --verbose` on
+one capture for diagnostic timings and confidence intervals.
 
 ## Save a report or share samples
 

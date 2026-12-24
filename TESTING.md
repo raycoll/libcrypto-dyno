@@ -33,6 +33,28 @@ Export and replay the samples, then compare the ASCII and HTML row lists.
 Replay an earlier libcrypto-only capture and check that it keeps its
 original operation IDs and digest.
 
+Run [the dispatch comparison](docs/cli.md#compare-runtime-settings) on
+a host that supports the four presets. Check the four columns in input
+order and replay each pair with `--verbose`. The fastp worker SHA-256
+should match across columns. Check that each observed mask matches the
+requested setting. A misspelled preset must fail during preview. The
+two-input example should show both settings side by side.
+
+Preview a single API under each [measurement preset](docs/cli.md#choose-a-measurement-preset).
+For EVP_PKEY_sign, check the batch counts against the table. Confirm
+that the grid shows the same masks as the individual captures and
+that the PAIRS bit changes between `noroutines` and `nopairs` on a
+supported host. Repeating `run --input` must direct the caller to `compare`.
+
+## Check the share view
+
+Run [the sharing example](docs/cli.md#share-a-comparison). Compare stdout
+from the live command with the saved report. Repeat with a multi-input
+smoke check. Expect one fenced table per comparison, every operation
+and the same dispatch flags. For a failed control, check that the status
+replaces both timings. Repeat with `--format ascii` to check the plain
+text without fences. Check stderr separately for progress.
+
 ## Check both benchmarks
 
 ```sh

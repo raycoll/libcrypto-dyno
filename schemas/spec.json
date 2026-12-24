@@ -52,6 +52,7 @@
           "properties": {
             "repo": {
               "enum": [
+                "fastp",
                 "aws-lc",
                 "libressl",
                 "openssl",
@@ -125,6 +126,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$"
         },
+        "dispatch_request": {"enum": ["auto", "noroutines", "nopairs", "portable"]},
         "bignum": {
           "oneOf": [
             {

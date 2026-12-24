@@ -4,7 +4,7 @@ Compare P-384 and P-521 operations across libcrypto builds or against
 [fastp](docs/cli.md#compare-fastp-with-libcrypto). Dyno checks each build
 against itself for noise and saves the samples for offline replay.
 
-[Static libraries](docs/cli.md#bring-your-own-libcryptoa) · [Patches and s2n-bignum](docs/cli.md#compare-a-dependency-or-patch) · [Other calls](docs/cli.md#choose-a-call)
+[Quickstart](docs/quickstart.md) · [Static libraries](docs/cli.md#bring-your-own-libcryptoa) · [Patches and s2n-bignum](docs/cli.md#compare-a-dependency-or-patch) · [Other calls](docs/cli.md#choose-a-call)
 
 ## Compare two commits
 
@@ -44,6 +44,7 @@ The same-build checks passed. Both intervals fit inside the 5% band
 and include equal time (1.0). The slightly lower times on the right
 don’t establish a speedup.
 
-Dyno saves samples under `runs/`.
+Dyno saves samples under `runs/`. Add [`--format slack`](docs/cli.md#share-a-comparison)
+to print a table you can paste into a message.
 
 [CLI guide](docs/cli.md) · [Intervals and controls](docs/method.md) · [Offline replay](docs/cli.md#replay-a-session) · [Contributing](CONTRIBUTING.md)

@@ -9,6 +9,8 @@ curve, library, headers, toolchain and native inputs.
 ```text
 Git revisions or static archives + benchmark ID
                 ↓
+                baseline paired with each candidate and its dispatch
+                ↓
         lock → cache or build → worker per input
                                ├─ libcrypto → operations.c
                                └─ fastp → bench/mac/small.c + fastp.c
@@ -32,6 +34,11 @@ Git revisions or static archives + benchmark ID
 
 - `dyno` dispatches commands. `compare.py` resolves input choices and
   coordinates the two sides.
+- `dispatch.py` reads runtime settings from explicit inputs. Workers
+  share a build across settings. After a cache hit or build, Dyno records
+  the observed CPU mask and checks it again at worker startup.
+  `series.py` summarizes the individual pairs using their own controls
+  and paired estimates.
 - `sources.py` locks Git revisions and stages their contents.
   [The local pair example](../examples/local-pair.json) shows a source
   specification for `plan`. `build.py` compiles the workers.
@@ -47,6 +54,9 @@ Git revisions or static archives + benchmark ID
   can recompute the result without rebuilding either library.
   `timing_header.py` formats recorded host and build facts. `report.py` and
   `reporting.py` share the comparison table for terminal and saved reports.
+  The ASCII and Slack formats in `reporting.py` use the same verified
+  decisions for live and saved comparisons. `series.py` groups related
+  pairs into one grid before Slack formatting.
 
 [Local bignum import](../examples/local-import.json) compares the same
 AWS-LC revision with its vendored code and a separate s2n-bignum checkout.

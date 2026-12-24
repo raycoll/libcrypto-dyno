@@ -88,7 +88,11 @@ interrupted (exit 130) on Ctrl-C during measurement. The last stderr line
 contains recovery.argv. Inspect the argument array and run it from the
 same trusted checkout without a shell. It reuses the build, waits up to
 the original positive budget (60 seconds after an immediate failure)
-and names an unused directory. Keep this diagnostic private. It includes
+and names an unused directory. It preserves the chosen output format.
+For a series, the retry covers only the stopped pair. Check the diagnostic
+for the first unstarted pair. Run each remaining pair with `run --pair`
+and the original timing options before reporting the whole series.
+Keep this diagnostic private. It includes
 local paths. Retry with a bounded attempt budget. A control failure is a
 measurement outcome, never an automatic request to retry.
 
@@ -134,6 +138,8 @@ keys name the clock, arm and low, ratio or high. cpu_change_percent is
 For compatibility cpu_saved_percent retains the magnitude of the reduction
 relative to the higher time. Both percentages are null without a supported
 direction on both clocks.
+For supplied archives, `left_compiler` or `right_compiler` is null
+(empty in CSV). The worker toolchain cannot identify the archive compiler.
 Check the session exclusion before interpreting a row. An empty link field
 means Dyno has no verified public URL for that revision. It says nothing
 about whether the source itself is public. Use the export for independent replay.
@@ -165,7 +171,7 @@ success. Completion alone says nothing about performance.
 
 ## Comparison series v1
 
-With three or more positional inputs compare --json returns format
+With three or more inputs (positional or repeated `--input`), `compare --json` returns format
 `p384-series-v1`, a boolean preview and an ordered pairs array. Each
 entry contains pair (pair-001 onwards) and result (the lock for preview,
 the combined replay for execution). A pair progress event gives index
@@ -201,7 +207,12 @@ are ordered as supplied. Each operations entry maps an ID to one status
 per input, in that order. Common IDs require every status to be supported.
 The result has no timing samples. Source and static archive inputs can
 identify aws-lc, boringssl, openssl or libressl. Only the first two support
-public review shorthand. Single-input timing retains the two-arm result
+public review shorthand. A local fastp source uses repo `fastp`. A
+fastp side can specify `dispatch_request` as `auto`, `noroutines`,
+`nopairs` or `portable`. The resulting build records both that request
+and the observed `dispatch` as `cpu MASK of AVAILABLE`. Older captures
+may omit the request. The mask identifies enabled features. It cannot
+establish which instructions ran. Single-input timing retains the two-arm result
 format with matching worker digests.
 
 ## Linux host labels

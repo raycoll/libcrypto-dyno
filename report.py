@@ -4,7 +4,8 @@ from textwrap import wrap
 from evidence import load
 from timing_header import header_lines
 from local_io import FIXTURE
-from measurement import CONTROL, ESTIMATOR, LEGACY, change_percent, dependency, interval, joint_verdict, outcome
+from measurement import (CONTROL, ESTIMATOR, FIXTURES_PER_CYCLE, LEGACY, change_percent,
+                         dependency, interval, joint_verdict, outcome)
 from suites import display_name
 
 
@@ -29,6 +30,8 @@ def identify(side):
         return (f"{side['repo']} (headers) supplied archive@{side['archive'][:10]} "
                 f"worker@{side['worker_sha256'][:10]}")
     label = side["repo"] + "@" + side["commit"][:10]
+    if "dispatch_request" in side:
+        label += f":{side['dispatch_request']} ({side['dispatch']})"
     pin = dependency(side)
     if pin:
         label += " s2n@" + pin[:10]
@@ -175,8 +178,9 @@ def comparison_lines(reg, rows, decisions, exclusion, *, width=80, details=()):
     yield from header_lines(reg, width=width, details=details)
     yield ""
     yield from timing_table(rows, decisions, width)
-    yield ""
-    yield from wrap(timing_summary(decisions.values(), directional=True), width)
+    if len(rows) > 1:
+        yield ""
+        yield from wrap(timing_summary(decisions.values(), directional=True), width)
 
 
 def timing_details(a, b, width, time_width):
@@ -206,7 +210,7 @@ def combined_text(data, *, verbose=False, width=80):
     rows = cpu["results"]
     single = len(rows) == 1 and not data["exclusion"]
     if not single and not verbose:
-        method = cpu.get("estimator", ESTIMATOR)
+        method = cpu.get("estimator", LEGACY)
         details = [("Estimator", method)] if method != ESTIMATOR else []
         return "\n".join(comparison_lines(reg, rows, data["joint"], data["exclusion"],
                                           width=width, details=details))
@@ -233,6 +237,9 @@ def combined_text(data, *, verbose=False, width=80):
         lines.append("")
         if not single:
             lines.extend(wrap(decision_line(a, status), width, break_on_hyphens=False))
+        if verbose and len(set(reg.get("cycles", {}).values())) > 1:
+            calls = reg["cycles"][a["operation"]] * FIXTURES_PER_CYCLE
+            lines.append(f"{calls:,} calls per batch")
         if status == "clock disagreement":
             lines.append(f"CPU {diagnostic(a['verdict'])} | Wall {diagnostic(b['verdict'])}")
         lines.extend(timing_details(a, b, width, time_width))

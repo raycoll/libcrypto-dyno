@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from measurement import FIXTURES_PER_CYCLE, ROUNDS
 from curves import CURVES, P384, P521, pair_curve
 
 REGISTRY = Path(__file__).with_name("operations.json")
@@ -92,6 +93,8 @@ def in_suite(spec, suite):
 def timing_output(parser, json_help):
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help=json_help)
+    output.add_argument("--format", choices=("ascii", "slack"),
+                        help="print a compact table. slack adds code fences for pasting")
     output.add_argument("--verbose", action="store_true",
                         help="show CPU and wall ratios, intervals, same-build checks and full build IDs")
 
@@ -103,12 +106,14 @@ def timing_options(parser):
                         help="wait this long for a quiet host and measurement lock (default 0)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--mode", choices=("smoke", "quick", "review"),
-                      help="smoke checks execution only, quick times short batches, review times full batches")
+                      help="measurement preset. smoke checks execution only. quick times short "
+                           f"batches over {ROUNDS} paired rounds. review uses the same number "
+                           "of rounds with more calls per batch")
     mode.add_argument("--suite", choices=("smoke", "libcrypto", "core", "extended",
                                           "specialized", "provider", "review"),
                       help="choose a workload group instead of --mode")
     parser.add_argument("--api", action="append", metavar="NAME",
-                        help="C name or workload ID. Repeat to combine. Defaults to quick timing. Compatible suites: smoke, libcrypto, review")
+                        help="C name or workload ID. Repeat to combine. Defaults to quick timing. Works with all modes. Compatible suites: smoke, libcrypto, review")
 
 
 def timing_request(args, *, curve=None, fastp=False):
@@ -158,6 +163,29 @@ def selection(names, suite, curve=P384, *, fastp=False):
     return sorted(selected)
 
 
+def batch_cycles(count, suite, smoke):
+    if smoke:
+        return 2
+    return max(2, count // 16 * 2) if suite == "libcrypto" else count
+
+
+def timing_preview(suite, smoke, requested):
+    if smoke:
+        action = "smoke (execution check only)" if suite == "libcrypto" else "execution check only"
+    elif suite in ("libcrypto", "review"):
+        action = "review timing" if suite == "review" else "quick timing"
+    else:
+        action = "timing"
+    parts = [action, ", ".join(requested) if requested else f"{suite} suite"]
+    if not smoke:
+        parts.append(f"{ROUNDS} paired rounds")
+        if requested and len(requested) == 1:
+            count = (CORE | EXTRA | FASTP_CYCLES)[requested[0]]
+            calls = batch_cycles(count, suite, smoke) * FIXTURES_PER_CYCLE
+            parts.append(f"{calls:,} calls per batch")
+    return " | ".join(parts)
+
+
 def workload_cycles(suite, builds, smoke, requested=None):
     fastp = has_fastp(builds)
     operations = catalog(pair_curve(builds), fastp)
@@ -182,11 +210,7 @@ def workload_cycles(suite, builds, smoke, requested=None):
                 raise ValueError("No matched workloads for " + ", ".join(sorted(missing))
                                  + ". Inspect build.json probes.")
             selected = {k:v for k,v in selected.items() if k in requested}
-        if suite == "review" and not smoke:
-            return selected
-        # Keep all 15 fixtures, paired rounds and controls. Shorten each batch.
-        return {name: 2 if smoke else max(2, count // 16 * 2)
-                for name, count in selected.items()}
+        return {name: batch_cycles(count, suite, smoke) for name, count in selected.items()}
     if suite == "core":
         selected = (FASTP_CYCLES if fastp else CORE).copy()
     elif suite in ("extended", "specialized", "provider"):
